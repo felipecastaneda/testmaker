@@ -72,6 +72,9 @@ export default function AssignmentsPage() {
                         ) : (
                           <AvailabilityBadge availability={a.availability} />
                         )}
+                        {a.mode === "practice" && (
+                          <span className="text-[11px] rounded-full border px-2 py-0.5 bg-violet-50 text-violet-700 border-violet-200">Practice</span>
+                        )}
                       </div>
                       <span className="text-xs text-muted-foreground">
                         {a.delivery === "paper" ? `${a.stats.submitted} entered` : `${a.stats.submitted} submitted · ${a.stats.started} started`}

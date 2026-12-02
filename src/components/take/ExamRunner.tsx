@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, Clock, Loader2, X, XCircle } from "lucide-react";
-import { getExam, recordFocusLoss, saveExamAnswer, submitExam } from "@/app/actions/take";
+import { checkExamAnswer, getExam, recordFocusLoss, revealExamAnswer, saveExamAnswer, submitExam } from "@/app/actions/take";
 import { Button } from "@/components/ui/button";
 import type { StudentExamView } from "@/lib/exam-types";
+import type { PracticeFeedback } from "@/lib/practice";
 import { formatPoints, optionLetter } from "@/lib/question-utils";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
@@ -22,6 +23,11 @@ function formatRemaining(ms: number): string {
 export function ExamRunner({ token, initial }: { token: string; initial: StudentExamView }) {
   const [view, setView] = useState(initial);
   const [answers, setAnswers] = useState<Record<string, string>>(initial.answers);
+  const practice = initial.mode === "practice";
+  // Practice: the option picked but not checked yet, and the server's feedback per question.
+  const [picked, setPicked] = useState<Record<string, string>>({});
+  const [feedback, setFeedback] = useState<Record<string, PracticeFeedback>>(initial.practice ?? {});
+  const [checking, setChecking] = useState<string | null>(null);
   const [save, setSave] = useState<SaveState>({ kind: "idle" });
   const [submitting, setSubmitting] = useState(false);
   // Server time minus local time, so a wrong clock on the student's device doesn't matter.
@@ -36,6 +42,7 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
       setOffset(Date.parse(result.data.serverNow) - Date.now());
       setView(result.data);
       setAnswers(result.data.answers);
+      setFeedback(result.data.practice ?? {});
     }
   }, [token]);
 
@@ -86,8 +93,30 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
     return () => document.removeEventListener("visibilitychange", onVisibility);
   }, [inProgress, token]);
 
+  const over = (qid: string) => feedback[qid]?.status === "solved" || feedback[qid]?.status === "revealed";
+
+  /** Practice: send the picked option (or ask for the answer) and show the server's verdict. */
+  const practiceAction = async (questionId: string, run: (t: string) => ReturnType<typeof checkExamAnswer>, option?: string) => {
+    setChecking(questionId);
+    const result = await run(token);
+    setChecking(null);
+    if (!result.success || !result.data) {
+      setSave({ kind: "error", message: result.error ?? "Couldn't check your answer. Check your connection." });
+      if (/submitted|closed|valid|Time is up/i.test(result.error ?? "")) await refresh();
+      return;
+    }
+    setFeedback((prev) => ({ ...prev, [questionId]: result.data! }));
+    // The first checked try is the graded answer.
+    if (option !== undefined) setAnswers((prev) => (prev[questionId] === undefined ? { ...prev, [questionId]: option } : prev));
+    setSave({ kind: "saved" });
+  };
+
   const choose = async (questionId: string, option: string) => {
     if (!inProgress) return;
+    if (practice) {
+      if (!over(questionId) && !feedback[questionId]?.wrong.includes(option)) setPicked((prev) => ({ ...prev, [questionId]: option }));
+      return;
+    }
     setAnswers((prev) => ({ ...prev, [questionId]: option }));
     pending.current += 1;
     setSave({ kind: "saving" });
@@ -158,26 +187,55 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
             )}
             <div role="radiogroup" aria-label={`Answers for question ${i + 1}`} className="grid gap-2">
               {q.options.map((option, oi) => {
-                const selected = answers[q.id] === option;
+                const fb = feedback[q.id];
+                const wrong = practice && !!fb?.wrong.includes(option);
+                const right = practice && over(q.id) && fb?.correctAnswer === option;
+                const selected = practice ? !over(q.id) && picked[q.id] === option : answers[q.id] === option;
+                const locked = practice && (over(q.id) || wrong);
+                const style = right
+                  ? "bg-emerald-50 border-emerald-500 ring-1 ring-emerald-500"
+                  : wrong
+                    ? "bg-rose-50 border-rose-300 text-slate-500"
+                    : selected
+                      ? "bg-primary/5 border-primary ring-1 ring-primary"
+                      : locked || (practice && over(q.id))
+                        ? "border-slate-200"
+                        : "border-slate-200 hover:border-primary/50 hover:bg-primary/5";
+                const badge = right
+                  ? "bg-emerald-500 border-emerald-500 text-white"
+                  : wrong
+                    ? "bg-rose-100 border-rose-300 text-rose-600"
+                    : selected
+                      ? "bg-primary border-primary text-white"
+                      : "border-slate-200 text-slate-400";
                 return (
                   <button
                     key={option}
                     type="button"
                     role="radio"
                     aria-checked={selected}
+                    aria-disabled={locked || undefined}
                     onClick={() => choose(q.id, option)}
-                    className={`flex items-center gap-3 w-full text-left rounded-xl border px-4 py-3 text-sm transition-all ${selected ? "bg-primary/5 border-primary ring-1 ring-primary" : "border-slate-200 hover:border-primary/50 hover:bg-primary/5"}`}
+                    className={`flex items-center gap-3 w-full text-left rounded-xl border px-4 py-3 text-sm transition-all ${style} ${locked ? "cursor-default" : ""}`}
                   >
-                    <span
-                      className={`flex items-center justify-center w-7 h-7 rounded-full border-2 text-xs font-bold shrink-0 ${selected ? "bg-primary border-primary text-white" : "border-slate-200 text-slate-400"}`}
-                    >
-                      {optionLetter(oi)}
+                    <span className={`flex items-center justify-center w-7 h-7 rounded-full border-2 text-xs font-bold shrink-0 ${badge}`}>
+                      {right ? <Check className="h-4 w-4" /> : wrong ? <X className="h-4 w-4" /> : optionLetter(oi)}
                     </span>
                     {option}
                   </button>
                 );
               })}
             </div>
+            {practice && (
+              <PracticeControls
+                feedback={feedback[q.id]}
+                picked={picked[q.id]}
+                busy={checking === q.id}
+                canReveal={view.canReveal === true}
+                onCheck={() => practiceAction(q.id, (t) => checkExamAnswer(t, q.id, picked[q.id]!), picked[q.id])}
+                onReveal={() => practiceAction(q.id, (t) => revealExamAnswer(t, q.id))}
+              />
+            )}
           </li>
         ))}
       </ol>
@@ -186,9 +244,67 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
         <Button size="lg" className="rounded-full px-10" onClick={confirmSubmit} disabled={submitting}>
           {submitting ? <Loader2 className="h-4 w-4 animate-spin" /> : "Submit answers"}
         </Button>
-        <p className="text-xs text-muted-foreground">Your answers are saved as you go. You can close this page and come back on this device.</p>
+        <p className="text-xs text-muted-foreground">
+          {practice
+            ? "Practice: check each answer and try again until you get it. Your first try is what counts."
+            : "Your answers are saved as you go. You can close this page and come back on this device."}
+        </p>
         <p className="text-xs text-muted-foreground">Your professor can see how many times you left this page during the exam.</p>
       </div>
+    </div>
+  );
+}
+
+/** Practice mode, under each question: Check, the verdict, retry, and the explanation once it's over. */
+function PracticeControls({
+  feedback,
+  picked,
+  busy,
+  canReveal,
+  onCheck,
+  onReveal,
+}: {
+  feedback: PracticeFeedback | undefined;
+  picked: string | undefined;
+  busy: boolean;
+  canReveal: boolean;
+  onCheck: () => void;
+  onReveal: () => void;
+}) {
+  const over = feedback?.status === "solved" || feedback?.status === "revealed";
+  if (over) {
+    return (
+      <div className="space-y-2" data-testid="practice-feedback">
+        <p className={`flex items-center gap-1.5 text-sm font-semibold ${feedback.status === "solved" ? "text-emerald-700" : "text-slate-700"}`}>
+          {feedback.status === "solved" ? <CheckCircle2 className="h-4 w-4" /> : <AlertCircle className="h-4 w-4" />}
+          {feedback.status === "solved"
+            ? feedback.tries === 1
+              ? "Correct!"
+              : `Correct, on try ${feedback.tries}.`
+            : `The answer is: ${feedback.correctAnswer ?? ""}`}
+        </p>
+        {feedback.explanation && <p className="text-sm text-slate-600 bg-slate-50 rounded-lg p-3">{feedback.explanation}</p>}
+      </div>
+    );
+  }
+  const triedPicked = !!picked && !!feedback?.wrong.includes(picked);
+  return (
+    <div className="flex flex-wrap items-center gap-3" data-testid="practice-feedback">
+      <Button size="sm" onClick={onCheck} disabled={!picked || triedPicked || busy}>
+        {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Check"}
+      </Button>
+      {feedback?.status === "wrong" && (
+        <>
+          <span className="text-sm text-rose-600 inline-flex items-center gap-1">
+            <XCircle className="h-4 w-4" /> Not quite, try again.
+          </span>
+          {canReveal && (
+            <button type="button" className="text-xs text-slate-500 underline hover:text-primary" onClick={onReveal} disabled={busy}>
+              Show answer
+            </button>
+          )}
+        </>
+      )}
     </div>
   );
 }

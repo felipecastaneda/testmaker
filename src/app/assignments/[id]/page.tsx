@@ -124,6 +124,11 @@ export default function AssignmentPage() {
                   <div className="flex items-center gap-2">
                     <h1 className="text-3xl font-bold font-headline text-slate-800">{a.title}</h1>
                     {a.delivery === "paper" ? <PaperBadge /> : <AvailabilityBadge availability={a.availability} />}
+                    {a.mode === "practice" && (
+                      <Badge variant="outline" className="text-[11px] bg-violet-50 text-violet-700 border-violet-200" data-testid="practice-badge">
+                        Practice
+                      </Badge>
+                    )}
                   </div>
                   <p className="text-sm text-muted-foreground">
                     {courseName ? `${courseName} · ` : ""}
@@ -243,6 +248,7 @@ export default function AssignmentPage() {
                             : "Name and student ID"
                       }
                     />
+                    <Detail label="Mode" value={a.mode === "practice" ? "Practice: immediate feedback, retries (first try counts)" : "Exam"} />
                     <Detail label="Attempts" value="1 per student" />
                     <Detail label="Results" value={RESULTS_RELEASE_LABELS[a.resultsRelease]} />
                     <Detail label="Correct answers" value={a.showCorrectAnswers ? "Shown with results" : "Not shown"} />

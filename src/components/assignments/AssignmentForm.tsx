@@ -4,6 +4,7 @@ import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { MAX_STUDENTS_LIMIT, MAX_TIME_LIMIT_MINUTES, validateAssignmentOptions } from "@/lib/assignments";
 import { domainHint, IDENTITY_LABELS, STUDENT_IDENTITIES, type StudentIdentity, type StudentSso } from "@/lib/student-identity";
+import type { AssignmentMode } from "@/lib/practice";
 import type { AssignmentOptions, ResultsRelease } from "@/lib/types";
 
 /** ISO time → value for <input type="datetime-local"> in the user's time zone. */
@@ -41,6 +42,7 @@ interface AssignmentFormProps {
 /** The options shared by "Assign online" and editing an assignment. */
 export function AssignmentForm({ initial, onChange, identityLocked = false, allowedDomains = [], sso = null }: AssignmentFormProps) {
   const [title, setTitle] = useState(initial.title);
+  const [mode, setMode] = useState<AssignmentMode>(initial.mode);
   const [opensAt, setOpensAt] = useState(toLocalInput(initial.opensAt));
   const [closesAt, setClosesAt] = useState(toLocalInput(initial.closesAt));
   const [limit, setLimit] = useState(initial.timeLimitMinutes ? String(initial.timeLimitMinutes) : "");
@@ -54,6 +56,7 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
   const emit = (
     next: Partial<{
       title: string;
+      mode: AssignmentMode;
       opensAt: string;
       closesAt: string;
       limit: string;
@@ -65,10 +68,11 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
       askStudentId: boolean;
     }>
   ) => {
-    const v = { title, opensAt, closesAt, limit, shuffleQuestions, resultsRelease, showCorrectAnswers, maxStudents, identity, askStudentId, ...next };
+    const v = { title, mode, opensAt, closesAt, limit, shuffleQuestions, resultsRelease, showCorrectAnswers, maxStudents, identity, askStudentId, ...next };
     const max = Number(v.maxStudents);
     const options: AssignmentOptions = {
       title: v.title.trim(),
+      mode: v.mode,
       opensAt: fromLocalInput(v.opensAt),
       closesAt: fromLocalInput(v.closesAt),
       timeLimitMinutes: v.limit.trim() === "" || Number(v.limit) === 0 ? null : Number(v.limit),
@@ -102,6 +106,30 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
             emit({ title: e.target.value });
           }}
         />
+      </div>
+
+      <div className="space-y-1.5">
+        <label htmlFor="assignment-mode" className="text-sm font-medium">
+          Mode
+        </label>
+        <select
+          id="assignment-mode"
+          className={selectClass}
+          value={mode}
+          onChange={(e) => {
+            const value = e.target.value as AssignmentMode;
+            setMode(value);
+            emit({ mode: value });
+          }}
+        >
+          <option value="exam">Exam</option>
+          <option value="practice">Practice (immediate feedback)</option>
+        </select>
+        <p className="text-xs text-muted-foreground">
+          {mode === "practice"
+            ? "Students check each answer, retry until it's right, and see the explanation. Their first try is what counts for the score."
+            : "Nothing is revealed until results are released."}
+        </p>
       </div>
 
       <div className="grid sm:grid-cols-2 gap-3">

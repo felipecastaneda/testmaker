@@ -10,6 +10,7 @@ import { deleteAssignmentScans } from "./scans-store";
 import { getDeliveryModes, getStudentSettings } from "./settings-repo";
 import { availabilityOf, DEFAULT_MAX_STUDENTS, makeJoinCode, validateAssignmentOptions } from "@/lib/assignments";
 import { paperProblem } from "@/lib/paper";
+import { modeOf } from "@/lib/practice";
 import { identityOf, type StudentIdentity } from "@/lib/student-identity";
 import { totalPoints } from "@/lib/question-utils";
 import type { AssignmentOptions, AssignmentStatus, AssignmentSummary, PaperOptions, QuestionData } from "@/lib/types";
@@ -60,6 +61,7 @@ export function toSummary(
     testId: d.testId,
     testVersion: d.testVersion,
     title: d.title,
+    mode: modeOf(d.mode),
     opensAt: d.opensAt ?? null,
     closesAt: d.closesAt ?? null,
     timeLimitMinutes: d.timeLimitMinutes ?? null,

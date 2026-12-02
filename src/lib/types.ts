@@ -1,3 +1,4 @@
+import type { AssignmentMode } from "./practice";
 import type { StudentIdentity, StudentSso } from "./student-identity";
 export type QuestionType = "multiple_choice" | "true_false";
 export type Difficulty = "easy" | "medium" | "hard";
@@ -181,6 +182,8 @@ export type ResultsRelease = "immediately" | "after_close" | "manual";
 
 export interface AssignmentOptions {
   title: string;
+  /** Exam (nothing revealed early) or practice (check each answer, retry, see explanations). */
+  mode: AssignmentMode;
   /** ISO times; null = no automatic opening/closing. */
   opensAt: string | null;
   closesAt: string | null;

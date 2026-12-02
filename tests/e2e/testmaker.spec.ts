@@ -570,6 +570,81 @@ test.describe.serial("TestMaker", () => {
     for (const p of [fay, gus]) await p.context().close();
   });
 
+  test("practice mode: check answers, retry until right, show the answer; first try counts", async ({ page, browser }) => {
+    await signIn(page, E2E.teacher);
+    await page.getByRole("button", { name: "My Library" }).click();
+    await page.getByTestId("library-item").filter({ hasText: "Exam Source" }).getByRole("button", { name: /Open Test/ }).click();
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Title students see").fill("Practice P");
+    await dialog.getByLabel("Mode").selectOption("practice");
+    await expect(dialog.getByText("Their first try is what counts", { exact: false })).toBeVisible();
+    await dialog.getByLabel("Students see their results").selectOption("immediately");
+    await dialog.getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByRole("heading", { name: "Practice P" })).toBeVisible();
+    await expect(page.getByTestId("practice-badge")).toBeVisible();
+    const code = (await page.getByTestId("join-code").textContent())!;
+
+    const student = await otherPerson(browser);
+    await student.goto(`/take/${code}`);
+    await student.getByLabel("Full name").fill("Pia");
+    await student.getByLabel("Student ID").fill("P-001");
+    await student.getByRole("button", { name: "Start exam" }).click();
+    const questions = student.getByTestId("exam-question");
+    await expect(questions).toHaveCount(3);
+
+    // Question 1: try options in order until one is right.
+    const q1 = questions.nth(0);
+    await expect(q1.getByRole("button", { name: "Check" })).toBeDisabled();
+    const optionCount = await q1.getByRole("radio").count();
+    let tries = 0;
+    for (let i = 0; i < optionCount; i++) {
+      await q1.getByRole("radio").nth(i).click();
+      await q1.getByRole("button", { name: "Check" }).click();
+      tries++;
+      // Wait for this verdict: the checked option locks whether it was right (question over) or wrong.
+      await expect(q1.getByRole("radio").nth(i)).toHaveAttribute("aria-disabled", "true");
+      const verdict = q1.getByTestId("practice-feedback");
+      if ((await verdict.textContent())!.includes("Correct")) break;
+      await expect(verdict).toContainText("Not quite, try again.");
+    }
+    await expect(q1.getByTestId("practice-feedback")).toContainText(tries === 1 ? "Correct!" : `Correct, on try ${tries}.`);
+    // Locked once solved.
+    await expect(q1.getByRole("button", { name: "Check" })).toHaveCount(0);
+    await expect(student.getByText("Pia · 1 of 3 answered")).toBeVisible();
+
+    // Question 2: on a wrong first try, ask for the answer.
+    const q2 = questions.nth(1);
+    await q2.getByRole("radio").first().click();
+    await q2.getByRole("button", { name: "Check" }).click();
+    await expect(q2.getByRole("radio").first()).toHaveAttribute("aria-disabled", "true");
+    const q2Verdict = q2.getByTestId("practice-feedback");
+    await expect(q2Verdict).toContainText(/Correct|Not quite/);
+    const q2FirstRight = (await q2Verdict.textContent())!.includes("Correct");
+    if (!q2FirstRight) {
+      await q2.getByRole("button", { name: "Show answer" }).click();
+      await expect(q2Verdict).toContainText("The answer is:");
+    }
+
+    // Feedback survives a reload.
+    await student.reload();
+    await expect(student.getByTestId("exam-question").nth(0).getByTestId("practice-feedback")).toContainText("Correct");
+
+    student.once("dialog", (d) => d.accept());
+    await student.getByRole("button", { name: "Submit answers" }).click();
+    await expect(student.getByTestId("student-score")).toBeVisible();
+
+    // The gradebook counts first tries, and the CSV has the tries.
+    await page.reload();
+    const row = page.getByTestId("gradebook-row").filter({ hasText: "Pia" });
+    const firstTryPoints = (tries === 1 ? 2 : 0) + (q2FirstRight ? 2 : 0);
+    await expect(row.getByTestId("row-score")).toContainText(`${firstTryPoints} / 6`);
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV" }).click()]);
+    const csv = await readFile((await download.path())!, "utf8");
+    expect(csv).toContain("Left page,Tries,Q1");
+    await student.context().close();
+  });
+
   test("students sign in with Google: school domain only, student ID, resume on another device, email in gradebook", async ({ page, browser }) => {
     await signIn(page, E2E.teacher);
     // The organization accepts school.edu accounts only.

@@ -57,6 +57,7 @@ export async function getGradebook(user: AuthedUser, id: string): Promise<Gradeb
         entry: d.get("entry") ?? null,
         hasScan: !!d.get("scan"),
         email: d.get("email") ?? null,
+        tries: Object.fromEntries(Object.entries((d.get("practice") ?? {}) as Record<string, { tries?: number }>).map(([k, v]) => [k, v?.tries ?? 0])),
       })
     ),
   };

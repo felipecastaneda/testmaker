@@ -172,6 +172,18 @@ production data or spends API credits. First run: `npx playwright install chromi
   for their ID). **Requires upgrading the project to Identity Platform** (paid beyond 50 SSO
   users a month); until then saving shows a warning. The Auth emulator can't register
   providers, so tests skip that step but sign in through the emulator's pop-up.
+- **Practice mode** (per assignment, *Mode* in the Assign dialog): students tap *Check* after each
+  answer, retry until it's right (an option already tried can't be checked again), and then see
+  the explanation (if *Show correct answers* is on; then *Show answer* is also offered after a
+  wrong try). The **first try is the graded answer**; later tries are kept in
+  `attempt.practice[qid] = { tries, solved, revealed, wrong }`, updated in a transaction. The
+  answer key stays on the server: a verdict is sent only after the try is saved, the correct
+  answer only once the question is over. The gradebook shows tries per question (cell tooltip)
+  and the CSV a *Tries* column. Plan: [docs/plans/practice-mode.md](docs/plans/practice-mode.md).
+- **After a deploy**, a page opened earlier calls server actions the new version no longer has;
+  instead of spinning, TestMaker shows "TestMaker was just updated. Reload the page"
+  (`src/lib/app-updated.ts`, `UpdateBanner`). The Inter font is bundled
+  (`@fontsource-variable/inter` via `next/font/local`), so builds never download fonts.
 - **Gradebook** (on each assignment page): one row per student with status, score, % and time,
   and per question ✓/✗/– plus the % of students who got it right. Professors can:
   - **regrade** a question (accept extra options, or give everyone full credit); all

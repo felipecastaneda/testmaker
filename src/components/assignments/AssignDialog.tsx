@@ -33,6 +33,7 @@ export function AssignDialog({ open, onOpenChange, testId, testName, courseId, q
   const modes = defaults?.deliveryModes ?? "both";
   const initial: AssignmentOptions = {
     title: testName,
+    mode: "exam",
     opensAt: null,
     closesAt: null,
     timeLimitMinutes: defaults?.timeLimitMinutes ?? null,
