@@ -10,6 +10,7 @@ import { SettingField } from "@/components/settings/SettingField";
 import { CourseStaff } from "@/components/settings/CourseStaff";
 import { MembersTab } from "@/components/settings/MembersTab";
 import { PlatformTab } from "@/components/settings/PlatformTab";
+import { SsoSettings } from "@/components/settings/SsoSettings";
 import { createInstitution } from "@/app/actions/members";
 import { useCourses } from "@/hooks/use-courses";
 import { Button } from "@/components/ui/button";
@@ -241,6 +242,7 @@ function OrganizationTab({ overview, onSaved }: { overview: SettingsOverview; on
       )}
       {/* Keyed so the form resets when switching orgs or after saving. */}
       <OrgForm key={`${org.id}:${JSON.stringify(org.settings)}:${org.name}`} org={org} onSaved={onSaved} />
+      {org.kind === "institution" && org.canManage && <SsoSettings key={org.id} orgId={org.id} onSaved={onSaved} />}
     </div>
   );
 }

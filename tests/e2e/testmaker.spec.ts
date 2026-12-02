@@ -1053,6 +1053,65 @@ test.describe.serial("TestMaker", () => {
     await newcomer.context().close();
   });
 
+  test("school sign-in: an institution sets up SSO, an exam uses it, students sign in with it", async ({ page, browser }) => {
+    await signIn(page, E2E.teacher);
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: "Organization" }).click();
+    // Individual workspaces can't have school sign-in; the institution can.
+    await expect(page.getByRole("region", { name: "School sign-in" })).toHaveCount(0);
+    await page.locator("#org-select").selectOption({ label: "E2E College" });
+    const sso = page.getByRole("region", { name: "School sign-in" });
+    await sso.getByRole("button", { name: "Set up school sign-in" }).click();
+    await sso.getByLabel("Name students see").fill("E2E College");
+    await sso.getByLabel("Issuer URL").fill("http://login.e2e.edu");
+    await sso.getByLabel("Client ID").fill("testmaker");
+    await sso.getByLabel("Client secret").fill("shh");
+    await expect(sso.getByRole("status")).toContainText("https://");
+    await expect(sso.getByRole("button", { name: "Save school sign-in" })).toBeDisabled();
+    await sso.getByLabel("Issuer URL").fill("https://login.e2e.edu");
+    await expect(sso.getByText("/__/auth/handler", { exact: false }).first()).toBeVisible();
+    await sso.getByRole("button", { name: "Save school sign-in" }).click();
+    await expect(page.getByText("School sign-in saved", { exact: true })).toBeVisible();
+    await expect(sso.getByTestId("sso-status")).toContainText("E2E College · OpenID Connect");
+    // The emulator can't register providers with Identity Platform, and says so.
+    await expect(sso.getByTestId("sso-not-registered")).toBeVisible();
+
+    // A test in the institution, assigned with school sign-in.
+    await page.getByRole("link", { name: "Back to TestMaker" }).click();
+    await page.getByRole("button", { name: "My Library" }).click(); // wait for the workspace to load
+    await page.getByLabel("Active organization").selectOption({ label: "E2E College" });
+    await expect(page.getByRole("region", { name: "Chem 101" })).toBeVisible();
+    await expect(page.getByLabel("Active organization").locator("option:checked")).toHaveText("E2E College");
+    await generate(page, "SSO Quiz", 2); // Chem 101 is the institution's only course
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Students identify themselves with").selectOption("sso");
+    await expect(dialog.getByLabel("Students identify themselves with").locator("option:checked")).toHaveText("School sign-in (E2E College)");
+    await dialog.getByLabel("Also ask for their student ID").uncheck();
+    await dialog.getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByRole("heading", { name: "SSO Quiz" })).toBeVisible();
+    await expect(page.getByText("School sign-in (E2E College)")).toBeVisible();
+    const code = (await page.getByTestId("join-code").textContent())!;
+
+    const student = await otherPerson(browser);
+    await student.goto(`/take/${code}`);
+    const [popup] = await Promise.all([student.waitForEvent("popup"), student.getByRole("button", { name: "Sign in with E2E College" }).click()]);
+    await popup.waitForLoadState();
+    await popup.getByRole("button", { name: /Add new account/i }).click();
+    await popup.getByLabel("Email").fill("lee@e2e.edu");
+    await popup.getByLabel("Display name").fill("Lee Park");
+    await popup.getByRole("button", { name: /Sign in with/i }).click();
+    await expect(student.getByTestId("student-account")).toContainText("lee@e2e.edu");
+    await expect(student.getByLabel("Student ID")).toHaveCount(0);
+    await student.getByRole("button", { name: "Start exam" }).click();
+    await expect(student.getByText(/Lee Park · 0 of 2 answered/)).toBeVisible();
+
+    await page.reload();
+    const row = page.getByTestId("gradebook-row").filter({ hasText: "Lee Park" });
+    await expect(row).toContainText("lee@e2e.edu");
+    await student.context().close();
+  });
+
   test("platform admins manage the allow-list from Settings", async ({ page, browser }) => {
     await signIn(page, E2E.teacher);
     await page.getByRole("link", { name: "Settings" }).click();

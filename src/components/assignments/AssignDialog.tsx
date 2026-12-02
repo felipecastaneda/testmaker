@@ -118,6 +118,7 @@ export function AssignDialog({ open, onOpenChange, testId, testName, courseId, q
             initial={initial}
             identityLocked={defaults?.identityLocked}
             allowedDomains={defaults?.allowedDomains}
+            sso={defaults?.sso}
             onChange={(o, p) => setEdited({ options: o, problem: p })}
           />
         )}

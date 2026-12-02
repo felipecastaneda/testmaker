@@ -4,7 +4,7 @@ import type { AuthedUser } from "./auth";
 import { UserFacingError } from "./errors";
 import { getOrgRole, listViewableCourses, requireCourseAccess } from "./workspace";
 import { isOrgAdmin } from "@/lib/permissions";
-import { parseDomains } from "@/lib/student-identity";
+import { parseDomains, type StudentSso } from "@/lib/student-identity";
 import { lockedKeys, resolveSetting, validateSettingsPatch, type SettingsPatch, type StoredSettings } from "@/lib/settings/resolve";
 import { isSettingKey } from "@/lib/settings/registry";
 import type { SettingsOverview } from "@/lib/types";
@@ -141,6 +141,7 @@ export async function getStudentSettings(orgId: string, courseId: string) {
     identity: identity.value,
     identityLocked: identity.locked,
     allowedDomains: parseDomains(resolveSetting("students.allowedDomains", orgSettings).value).domains,
+    sso: (org.get("studentSso") as StudentSso | null | undefined) ?? null,
   };
 }
 

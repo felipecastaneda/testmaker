@@ -11,7 +11,7 @@ import { Input } from "@/components/ui/input";
 import { normalizeJoinCode } from "@/lib/assignments";
 import type { PublicAssignmentInfo, StudentExamView } from "@/lib/exam-types";
 import { formatPoints } from "@/lib/question-utils";
-import { signInStudentWithGoogle, signOutStudent, studentIdToken, type StudentAccount } from "@/lib/student-auth";
+import { signInStudentWithGoogle, signInStudentWithSchool, signOutStudent, studentIdToken, type StudentAccount } from "@/lib/student-auth";
 import { domainHint, emailAllowed } from "@/lib/student-identity";
 
 /** The browser remembers the attempt per exam code, so students can resume after a refresh. */
@@ -105,15 +105,18 @@ function JoinForm({
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<StudentAccount | null>(null);
   const open = info.availability === "open";
-  const google = info.identity === "google";
-  const needsId = !google || info.askStudentId;
+  // Exams that need sign-in (Google, or the school's own sign-in).
+  const google = info.identity !== "name_and_id";
+  // Without an email from the school's sign-in, the student ID is how the professor knows them.
+  const needsId = !google || info.askStudentId || (account !== null && !account.email);
 
   const signIn = async () => {
     setError(null);
     try {
-      const signedIn = await signInStudentWithGoogle(info.allowedDomains);
+      const signedIn =
+        info.identity === "sso" ? await signInStudentWithSchool(info.sso?.providerId ?? "") : await signInStudentWithGoogle(info.allowedDomains);
       if (!signedIn) return;
-      if (!emailAllowed(signedIn.email, info.allowedDomains)) {
+      if (info.identity === "google" && !emailAllowed(signedIn.email, info.allowedDomains)) {
         await signOutStudent();
         setError(`Use your ${domainHint(info.allowedDomains)} account; ${signedIn.email} can't take this exam.`);
         return;
@@ -185,10 +188,14 @@ function JoinForm({
             ) : (
               <div className="space-y-2 text-center">
                 <Button type="button" variant="outline" size="lg" className="w-full" onClick={signIn}>
-                  Sign in with Google
+                  {info.identity === "sso" ? `Sign in with ${info.sso?.name || "your school"}` : "Sign in with Google"}
                 </Button>
                 <p className="text-xs text-muted-foreground">
-                  {info.allowedDomains.length ? `Use your ${domainHint(info.allowedDomains)} account.` : "Use your school Google account."}
+                  {info.identity === "sso"
+                    ? "Use the same sign-in as your school's other services."
+                    : info.allowedDomains.length
+                      ? `Use your ${domainHint(info.allowedDomains)} account.`
+                      : "Use your school Google account."}
                 </p>
               </div>
             )

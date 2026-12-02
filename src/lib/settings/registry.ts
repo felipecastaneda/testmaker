@@ -120,17 +120,18 @@ export const SETTINGS = {
   }),
   "students.identity": define<StudentIdentity>({
     label: "How students identify themselves",
-    help: "For online exams: type a name and student ID, or sign in with a Google account (the exam then knows exactly who took it).",
+    help: "For online exams: type a name and student ID, or sign in with a Google account or your institution's own sign-in (the exam then knows exactly who took it). School sign-in must be set up below first.",
     group: "assignments",
     scopes: ["org", "course"],
     lockable: true,
-    schema: z.enum(["name_and_id", "google"]),
+    schema: z.enum(["name_and_id", "google", "sso"]),
     default: "name_and_id",
     input: {
       kind: "select",
       options: [
         { value: "name_and_id", label: IDENTITY_LABELS.name_and_id },
         { value: "google", label: IDENTITY_LABELS.google },
+        { value: "sso", label: IDENTITY_LABELS.sso },
       ],
     },
   }),

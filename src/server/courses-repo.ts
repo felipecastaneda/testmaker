@@ -1,5 +1,5 @@
 import "server-only";
-import { parseDomains } from "@/lib/student-identity";
+import { parseDomains, type StudentSso } from "@/lib/student-identity";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "./admin";
 import type { AuthedUser } from "./auth";
@@ -64,6 +64,7 @@ function toSummary(
       identityLocked: resolveSetting("students.identity", orgSettings, courseSettings).locked,
       askStudentId: resolveSetting("students.askStudentId", orgSettings, courseSettings).value,
       allowedDomains: parseDomains(resolveSetting("students.allowedDomains", orgSettings).value).domains,
+      sso: (org?.get("studentSso") as StudentSso | null | undefined) ?? null,
     },
     generation: {
       allowedModels: resolveSetting("generation.allowedModels", orgSettings).value,

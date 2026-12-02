@@ -6,6 +6,8 @@ import type { SettingsPatch } from '@/lib/settings/resolve';
 import type { ActionResult, SettingsOverview } from '@/lib/types';
 import { UserFacingError, withUser } from '@/server/action-result';
 import * as repo from '@/server/settings-repo';
+import * as sso from '@/server/sso-repo';
+import type { SsoInput, SsoSummary } from '@/lib/sso';
 import { ensureUserWorkspace } from '@/server/workspace';
 
 const Id = z.string().min(1).max(200).regex(/^[^/]+$/);
@@ -50,4 +52,27 @@ export async function updateCourseSettings(idToken: string, courseId: string, se
 
 export async function updatePrefs(idToken: string, prefs: { selectedModels: string[] }): Promise<ActionResult> {
   return withUser(idToken, (user) => repo.updatePrefs(user, parse(Prefs, prefs)));
+}
+
+// School sign-in (SSO) ---------------------------------------------------------
+
+const Sso = z.object({
+  type: z.enum(['oidc', 'saml']),
+  displayName: z.string().max(100),
+  enabled: z.boolean(),
+  oidc: z.object({ issuer: z.string().max(500), clientId: z.string().max(500), clientSecret: z.string().max(1_000).optional() }).optional(),
+  saml: z.object({ idpEntityId: z.string().max(1_000), ssoUrl: z.string().max(1_000), certificate: z.string().max(20_000) }).optional(),
+});
+
+export async function getSso(idToken: string, orgId: string): Promise<ActionResult<SsoSummary | null>> {
+  return withUser(idToken, (user) => sso.getSso(user, parse(Id, orgId)));
+}
+
+/** Returns the saved config, and a warning when the project can't use SSO yet. */
+export async function saveSso(idToken: string, orgId: string, input: SsoInput): Promise<ActionResult<{ sso: SsoSummary; warning: string | null }>> {
+  return withUser(idToken, (user) => sso.saveSso(user, parse(Id, orgId), parse(Sso, input)));
+}
+
+export async function removeSso(idToken: string, orgId: string): Promise<ActionResult> {
+  return withUser(idToken, (user) => sso.removeSso(user, parse(Id, orgId)));
 }

@@ -162,6 +162,16 @@ production data or spends API credits. First run: `npx playwright install chromi
   stays signed in on shared computers; the ID token is used once, to join. Student accounts never
   pass the professor signup gate. The gradebook and CSV show the verified email. Plan:
   [docs/plans/step-4-student-sign-in.md](docs/plans/step-4-student-sign-in.md).
+- **School sign-in (SSO)**: institution owners and admins connect their own identity provider
+  (OpenID Connect or SAML) in Settings → Organization → *School sign-in*; the page shows the
+  redirect/ACS URL and SP entity ID for the school's IT. The provider is registered in Firebase
+  Auth (Identity Platform) as `oidc.t-…` / `saml.t-…`; an OIDC client secret goes to Firebase only.
+  Config copy: `orgs/{id}/config/sso`, plus `orgs/{id}.studentSso` when it's usable. Professors
+  then pick *School sign-in* as the identity method; the provider is copied onto the exam and the
+  server only accepts accounts from it (students without an email from the school are asked
+  for their ID). **Requires upgrading the project to Identity Platform** (paid beyond 50 SSO
+  users a month); until then saving shows a warning. The Auth emulator can't register
+  providers, so tests skip that step but sign in through the emulator's pop-up.
 - **Gradebook** (on each assignment page): one row per student with status, score, % and time,
   and per question ✓/✗/– plus the % of students who got it right. Professors can:
   - **regrade** a question (accept extra options, or give everyone full credit); all
@@ -238,6 +248,7 @@ assignments/{id}/meta/classList              entries [{id, name}] (paper exams, 
 assignments/{id}/attempts/{attemptId}        tokenHash, student name/ID (+ uid, email with sign-in), deadline, order, answers, grade (paper: source, variant, entry, letters)
 joinCodes/{code}                             assignmentId
 Storage: paper-scans/{assignmentId}/{attemptId}.jpg   scanned answer sheet (paper exams)
+orgs/{orgId}/config/sso                      school sign-in config (no secrets)
 _meta/platform                               signupMode, allowedEmails
 ```
 
