@@ -1,6 +1,6 @@
 import type { StudentResult } from "./grading";
 import type { StudentQuestion } from "./student-view";
-import type { StudentIdentity } from "./student-identity";
+import type { StudentIdentity, StudentSso } from "./student-identity";
 import type { AssignmentAvailability } from "./types";
 
 /** What anyone with the join code may see before joining. */
@@ -18,6 +18,8 @@ export interface PublicAssignmentInfo {
   askStudentId: boolean;
   /** With sign-in: accepted email domains (empty = any account). */
   allowedDomains: string[];
+  /** School sign-in exams: the institution's provider. */
+  sso: StudentSso | null;
 }
 
 /** Everything a student's browser gets about their own attempt. Never the answer key. */

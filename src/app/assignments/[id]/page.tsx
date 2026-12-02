@@ -206,6 +206,7 @@ export default function AssignmentPage() {
                     initial={a}
                     identityLocked={courseDefaults?.identityLocked}
                     allowedDomains={a.identity === "google" ? a.allowedDomains : courseDefaults?.allowedDomains}
+                    sso={a.sso ?? courseDefaults?.sso}
                     onChange={(options, problem) => setDraft({ options, problem })}
                   />
                   {draft?.problem && <p className="text-sm text-rose-600" role="alert">{draft.problem}</p>}
@@ -237,7 +238,9 @@ export default function AssignmentPage() {
                       value={
                         a.identity === "google"
                           ? `Sign in with Google${a.allowedDomains.length ? ` (${domainHint(a.allowedDomains)})` : ""}${a.askStudentId ? " + student ID" : ""}`
-                          : "Name and student ID"
+                          : a.identity === "sso"
+                            ? `School sign-in (${a.sso?.name ?? "SSO"})${a.askStudentId ? " + student ID" : ""}`
+                            : "Name and student ID"
                       }
                     />
                     <Detail label="Attempts" value="1 per student" />

@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { Input } from "@/components/ui/input";
 import { MAX_STUDENTS_LIMIT, MAX_TIME_LIMIT_MINUTES, validateAssignmentOptions } from "@/lib/assignments";
-import { domainHint, IDENTITY_LABELS, type StudentIdentity } from "@/lib/student-identity";
+import { domainHint, IDENTITY_LABELS, STUDENT_IDENTITIES, type StudentIdentity, type StudentSso } from "@/lib/student-identity";
 import type { AssignmentOptions, ResultsRelease } from "@/lib/types";
 
 /** ISO time → value for <input type="datetime-local"> in the user's time zone. */
@@ -34,10 +34,12 @@ interface AssignmentFormProps {
   identityLocked?: boolean;
   /** Allowed email domains for Google sign-in (shown as a hint). */
   allowedDomains?: string[];
+  /** The institution's school sign-in, if set up. */
+  sso?: StudentSso | null;
 }
 
 /** The options shared by "Assign online" and editing an assignment. */
-export function AssignmentForm({ initial, onChange, identityLocked = false, allowedDomains = [] }: AssignmentFormProps) {
+export function AssignmentForm({ initial, onChange, identityLocked = false, allowedDomains = [], sso = null }: AssignmentFormProps) {
   const [title, setTitle] = useState(initial.title);
   const [opensAt, setOpensAt] = useState(toLocalInput(initial.opensAt));
   const [closesAt, setClosesAt] = useState(toLocalInput(initial.closesAt));
@@ -191,19 +193,23 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
             emit({ identity: value });
           }}
         >
-          {(Object.keys(IDENTITY_LABELS) as StudentIdentity[]).map((k) => (
+          {STUDENT_IDENTITIES.filter((k) => k !== "sso" || sso || identity === "sso").map((k) => (
             <option key={k} value={k}>
-              {IDENTITY_LABELS[k]}
+              {k === "sso" && sso ? `School sign-in (${sso.name})` : IDENTITY_LABELS[k]}
             </option>
           ))}
         </select>
         <p className="text-xs text-muted-foreground">
           {identity === "google"
             ? `Students sign in with Google${allowedDomains.length ? ` (${domainHint(allowedDomains)} accounts only)` : ""}, so nobody can start in someone else's name, and they can continue on another device.`
-            : "Students type their name and student ID. Quick, but anyone could type someone else's ID."}
+            : identity === "sso"
+              ? sso
+                ? `Students sign in with ${sso.name}'s own sign-in, so nobody can start in someone else's name, and they can continue on another device.`
+                : "School sign-in isn't set up for your institution (Settings → Organization → School sign-in)."
+              : "Students type their name and student ID. Quick, but anyone could type someone else's ID."}
           {identityLocked ? " Set by your organization." : ""}
         </p>
-        {identity === "google" && (
+        {identity !== "name_and_id" && (
           <label className="flex items-center gap-2 text-sm cursor-pointer">
             <input
               type="checkbox"

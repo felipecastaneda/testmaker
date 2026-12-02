@@ -7,7 +7,7 @@ import { attemptIsOver, availabilityOf, DEFAULT_MAX_STUDENTS, isValidJoinCode, n
 import type { JoinResult, PublicAssignmentInfo, StudentExamView } from "@/lib/exam-types";
 import { attemptDeadline, cleanName, gradeAttempt, studentKeyOf, studentResult, type AttemptGrade } from "@/lib/grading";
 import { orderOptions } from "@/lib/question-utils";
-import { domainHint, emailAllowed } from "@/lib/student-identity";
+import { domainHint, emailAllowed, identityOf } from "@/lib/student-identity";
 import { toStudentQuestion } from "@/lib/student-view";
 import type { AssignmentStatus, QuestionData } from "@/lib/types";
 import { seededShuffle } from "@/lib/utils";
@@ -73,9 +73,10 @@ export async function getPublicInfo(code: string): Promise<PublicAssignmentInfo>
     availability: availability(d),
     opensAt: d.opensAt ?? null,
     closesAt: d.closesAt ?? null,
-    identity: d.identity === "google" ? "google" : "name_and_id",
+    identity: identityOf(d.identity),
     askStudentId: d.askStudentId === true,
     allowedDomains: Array.isArray(d.allowedDomains) ? d.allowedDomains : [],
+    sso: d.ssoProviderId ? { providerId: d.ssoProviderId, name: d.ssoName ?? "" } : null,
   };
 }
 
@@ -211,31 +212,41 @@ function typedStudent(rawName: string, rawStudentId: string): Joiner {
 }
 
 /**
- * A student who signed in with Google: the verified account decides who they are (and the
- * assignment's allowed domains whether they may join). One attempt per account.
+ * A student who signed in (Google, or the institution's own sign-in): the account decides who
+ * they are. One attempt per account.
+ *   Google: the email must be verified and match the assignment's allowed domains.
+ *   School sign-in: the account must come from the provider copied onto the assignment; that
+ *   identity provider is the school's own, so it vouches for the student (SAML providers often
+ *   don't send an "email verified" flag, and may send no email at all).
  */
 async function signedInStudent(d: FirebaseFirestore.DocumentData, idToken: string | null, rawStudentId: string): Promise<Joiner> {
-  if (!idToken) throw new UserFacingError("Sign in with Google to take this exam.");
+  const sso = identityOf(d.identity) === "sso";
+  const expected: string = sso ? d.ssoProviderId : "google.com";
+  const label = sso ? (d.ssoName || "your school account") : "Google";
+  if (!idToken) throw new UserFacingError(`Sign in with ${label} to take this exam.`);
   let decoded;
   try {
     decoded = await adminAuth().verifyIdToken(idToken);
   } catch {
     throw new UserFacingError("Your sign-in has expired. Sign in again.");
   }
-  if (decoded.firebase?.sign_in_provider !== "google.com") throw new UserFacingError("Sign in with a Google account to take this exam.");
-  const email = decoded.email?.toLowerCase();
-  if (!email || !decoded.email_verified) throw new UserFacingError("Your Google account has no verified email address.");
-  const domains: string[] = Array.isArray(d.allowedDomains) ? d.allowedDomains : [];
-  if (!emailAllowed(email, domains)) {
-    throw new UserFacingError(`This exam needs your ${domainHint(domains)} account; ${email} can't take it. Sign in with your school account.`);
+  if (!expected || decoded.firebase?.sign_in_provider !== expected) throw new UserFacingError(`Sign in with ${label} to take this exam.`);
+  const email = decoded.email?.toLowerCase() ?? null;
+  if (!sso) {
+    if (!email || !decoded.email_verified) throw new UserFacingError("Your Google account has no verified email address.");
+    const domains: string[] = Array.isArray(d.allowedDomains) ? d.allowedDomains : [];
+    if (!emailAllowed(email, domains)) {
+      throw new UserFacingError(`This exam needs your ${domainHint(domains)} account; ${email} can't take it. Sign in with your school account.`);
+    }
   }
   const typedId = cleanName(rawStudentId);
-  if (d.askStudentId === true && (!studentKeyOf(typedId) || typedId.length > 40)) throw new UserFacingError(STUDENT_ID_PROBLEM);
+  const askId = d.askStudentId === true || (sso && !email); // without an email, the ID is how the professor knows them
+  if (askId && (!studentKeyOf(typedId) || typedId.length > 40)) throw new UserFacingError(STUDENT_ID_PROBLEM);
   return {
-    studentName: (cleanName(decoded.name ?? "") || email).slice(0, 80),
-    studentId: d.askStudentId === true ? typedId : email,
+    studentName: (cleanName(decoded.name ?? "") || email || typedId).slice(0, 80),
+    studentId: askId ? typedId : (email ?? decoded.uid),
     studentKey: `uid:${decoded.uid}`,
-    account: { uid: decoded.uid, email, provider: "google.com" },
+    account: { uid: decoded.uid, email: email ?? "", provider: expected },
   };
 }
 
@@ -251,7 +262,7 @@ export async function joinAssignment(
   const now = availability(d);
   if (now !== "open") throw new UserFacingError(NOT_AVAILABLE[now]);
 
-  const joiner = d.identity === "google" ? await signedInStudent(d, idToken, rawStudentId) : typedStudent(rawName, rawStudentId);
+  const joiner = identityOf(d.identity) === "name_and_id" ? typedStudent(rawName, rawStudentId) : await signedInStudent(d, idToken, rawStudentId);
   const { studentName, studentId, studentKey } = joiner;
 
   const assignmentRef = snap.ref;
@@ -284,7 +295,7 @@ export async function joinAssignment(
       studentName,
       studentId,
       studentKey,
-      ...(joiner.account ? { uid: joiner.account.uid, email: joiner.account.email, provider: joiner.account.provider } : {}),
+      ...(joiner.account ? { uid: joiner.account.uid, email: joiner.account.email || null, provider: joiner.account.provider } : {}),
       startedAt: startedAt.toISOString(),
       deadline: attemptDeadline(startedAt, d.closesAt ?? null, d.timeLimitMinutes ?? null),
       order,

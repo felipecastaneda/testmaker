@@ -1,4 +1,4 @@
-import type { StudentIdentity } from "./student-identity";
+import type { StudentIdentity, StudentSso } from "./student-identity";
 export type QuestionType = "multiple_choice" | "true_false";
 export type Difficulty = "easy" | "medium" | "hard";
 export type DifficultySetting = Difficulty | "mixed";
@@ -109,6 +109,8 @@ export interface CourseSummary {
     askStudentId: boolean;
     /** Google sign-in: only these email domains (empty = any account). */
     allowedDomains: string[];
+    /** The institution's school sign-in, when set up and usable. */
+    sso: StudentSso | null;
   };
   /** Effective generation settings for this course. */
   generation: {
@@ -216,6 +218,8 @@ export interface AssignmentSummary extends AssignmentOptions {
   paper: PaperOptions | null;
   /** Google sign-in: only these email domains can join (empty = any account). */
   allowedDomains: string[];
+  /** School sign-in exams: the provider (copied when assigned). */
+  sso: StudentSso | null;
   orgId: string;
   courseId: string;
   testId: string;

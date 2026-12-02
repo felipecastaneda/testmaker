@@ -1,6 +1,6 @@
 # Step 4: Student sign-in (Google, school SSO)
 
-Status: part 1 built (2026-11-26) · Written 2026-11-26 · Builds on step 2 (online exams) and step 1 (settings)
+Status: parts 1–2 built (2026-12-02; part 2 needs the Identity Platform upgrade to be used) · Written 2026-11-26 · Builds on step 2 (online exams) and step 1 (settings)
 
 ## Goal
 

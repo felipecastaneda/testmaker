@@ -110,7 +110,7 @@ function csvCell(value: string | number | null): string {
 export function gradebookCsv(view: GradebookView): string {
   if (view.assignment.delivery === "paper") return paperCsv(view);
   // Signed-in students: their verified email, right after the ID.
-  const withEmail = view.assignment.identity === "google";
+  const withEmail = view.assignment.identity === "google" || view.assignment.identity === "sso";
   const header = [
     "Name",
     "Student ID",

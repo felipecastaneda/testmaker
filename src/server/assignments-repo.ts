@@ -10,6 +10,7 @@ import { deleteAssignmentScans } from "./scans-store";
 import { getDeliveryModes, getStudentSettings } from "./settings-repo";
 import { availabilityOf, DEFAULT_MAX_STUDENTS, makeJoinCode, validateAssignmentOptions } from "@/lib/assignments";
 import { paperProblem } from "@/lib/paper";
+import { identityOf, type StudentIdentity } from "@/lib/student-identity";
 import { totalPoints } from "@/lib/question-utils";
 import type { AssignmentOptions, AssignmentStatus, AssignmentSummary, PaperOptions, QuestionData } from "@/lib/types";
 
@@ -72,9 +73,10 @@ export function toSummary(
     totalPoints: d.totalPoints ?? 0,
     stats,
     maxStudents: d.maxStudents ?? DEFAULT_MAX_STUDENTS,
-    identity: d.identity === "google" ? "google" : "name_and_id",
+    identity: identityOf(d.identity),
     askStudentId: d.askStudentId === true,
     allowedDomains: Array.isArray(d.allowedDomains) ? d.allowedDomains : [],
+    sso: d.ssoProviderId ? { providerId: d.ssoProviderId, name: d.ssoName ?? "" } : null,
     resultsReleased: d.resultsReleased === true,
     createdAt: d.createdAt,
     updatedAt: d.updatedAt,
@@ -98,6 +100,18 @@ export async function requireEditable(user: AuthedUser, id: string) {
   const found = await getAccessible(user, id);
   if (!found.canEdit) throw new UserFacingError("You can view this assignment but not change it.");
   return found;
+}
+
+/** What an assignment stores about who may sign in: domains for Google, the provider for school sign-in. */
+function identityFields(identity: StudentIdentity, students: Awaited<ReturnType<typeof getStudentSettings>>) {
+  if (identity === "sso" && !students.sso) {
+    throw new UserFacingError("School sign-in isn't set up for your institution yet (Settings → Organization → School sign-in).");
+  }
+  return {
+    allowedDomains: identity === "google" ? students.allowedDomains : [],
+    ssoProviderId: identity === "sso" ? students.sso!.providerId : null,
+    ssoName: identity === "sso" ? students.sso!.name : null,
+  };
 }
 
 function checkOptions(options: Pick<AssignmentOptions, "opensAt" | "closesAt" | "timeLimitMinutes">) {
@@ -135,6 +149,7 @@ export async function createAssignment(
   if (!paper && students.identityLocked && identity !== students.identity) {
     throw new UserFacingError("Your organization sets how students identify themselves; it can't be changed for one exam.");
   }
+  if (!paper) identityFields(identity, students); // throws if school sign-in isn't set up
 
   const db = adminDb();
   const ref = db.collection(ASSIGNMENTS).doc();
@@ -148,7 +163,7 @@ export async function createAssignment(
   const base = {
     ...options,
     identity,
-    allowedDomains: identity === "google" ? students.allowedDomains : [],
+    ...identityFields(identity, students),
     orgId,
     courseId: test.courseId,
     testId: test.id,
@@ -225,8 +240,8 @@ export async function updateAssignment(
   const current = snap.data()!;
   // Paper exams only have a title to change: their versions and sheets may already be printed.
   if (current.delivery === "paper") patch = patch.title === undefined ? {} : { title: patch.title };
-  let identityPatch: { allowedDomains: string[] } | null = null;
-  const currentIdentity = current.identity === "google" ? "google" : "name_and_id";
+  let identityPatch: ReturnType<typeof identityFields> | null = null;
+  const currentIdentity = identityOf(current.identity);
   if (patch.identity !== undefined && patch.identity !== currentIdentity) {
     // Attempts are keyed by how students identified themselves; switching mid-exam would split them.
     if ((await countAttempts(ref)).started > 0) {
@@ -236,7 +251,7 @@ export async function updateAssignment(
     if (students.identityLocked && patch.identity !== students.identity) {
       throw new UserFacingError("Your organization sets how students identify themselves; it can't be changed for one exam.");
     }
-    identityPatch = { allowedDomains: patch.identity === "google" ? students.allowedDomains : [] };
+    identityPatch = identityFields(patch.identity, students);
   }
   const merged = {
     opensAt: patch.opensAt !== undefined ? patch.opensAt : current.opensAt ?? null,
