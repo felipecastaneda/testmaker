@@ -18,6 +18,7 @@
     "loadtest:exam": "firebase emulators:exec --only firestore --project demo-testmaker \"tsx --conditions=react-server scripts/load-test-exam.ts\""
   },
   "dependencies": {
+    "@fontsource-variable/inter": "^5.3.0",
     "@genkit-ai/compat-oai": "^1.40.1",
     "@genkit-ai/google-genai": "^1.40.1",
     "@radix-ui/react-alert-dialog": "^1.1.6",

@@ -30,6 +30,8 @@ export interface GradebookAttempt {
   grade: AttemptGrade | null;
   /** Times the student left the exam page (informational). */
   focusLosses: number;
+  /** Practice mode: tries per question (first try is graded). */
+  tries: Record<string, number>;
   /** Signed-in students: their verified email. */
   email: string | null;
   /** Paper attempts were typed (or scanned) in by the professor. */
@@ -111,6 +113,7 @@ export function gradebookCsv(view: GradebookView): string {
   if (view.assignment.delivery === "paper") return paperCsv(view);
   // Signed-in students: their verified email, right after the ID.
   const withEmail = view.assignment.identity === "google" || view.assignment.identity === "sso";
+  const withTries = view.assignment.mode === "practice";
   const header = [
     "Name",
     "Student ID",
@@ -123,6 +126,7 @@ export function gradebookCsv(view: GradebookView): string {
     "Possible",
     "Percent",
     "Left page",
+    ...(withTries ? ["Tries"] : []),
     ...view.questions.map((_, i) => `Q${i + 1}`),
   ];
   const rows = [...view.attempts]
@@ -141,6 +145,7 @@ export function gradebookCsv(view: GradebookView): string {
         g ? g.possible : null,
         g ? percentage(g.earned, g.possible) : null,
         a.focusLosses,
+        ...(withTries ? [Object.values(a.tries).reduce((s, n) => s + n, 0)] : []),
         ...view.questions.map((q) => (g ? (g.perQuestion[q.id]?.points ?? 0) : null)),
       ];
     });

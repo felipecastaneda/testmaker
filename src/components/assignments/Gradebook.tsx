@@ -243,7 +243,12 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
                       const answer = attempt.answers[q.id];
                       const cell = g?.perQuestion[q.id];
                       return (
-                        <td key={q.id} className="px-1 py-2 text-center" title={answer ?? "Not answered"}>
+                        <td
+                          key={q.id}
+                          className="px-1 py-2 text-center"
+                          title={`${answer ?? "Not answered"}${attempt.tries[q.id] > 1 ? ` (${attempt.tries[q.id]} tries)` : ""}`}
+                          data-tries={attempt.tries[q.id] ?? undefined}
+                        >
                           {!g ? (
                             answer !== undefined ? <span className="text-slate-400">•</span> : <Minus className="inline h-3 w-3 text-slate-300" />
                           ) : cell?.correct ? (

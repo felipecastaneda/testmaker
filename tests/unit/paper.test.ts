@@ -179,6 +179,7 @@ describe("paper gradebook CSV", () => {
       entry: "typed",
       hasScan: false,
       email: null,
+      tries: {},
     };
     const csv = gradebookCsv({
       assignment: { delivery: "paper" } as AssignmentSummary,

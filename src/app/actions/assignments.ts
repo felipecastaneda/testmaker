@@ -14,6 +14,7 @@ const Id = z.string().min(1).max(200).regex(/^[^/]+$/);
 const Time = z.string().datetime({ offset: true, message: 'Invalid date.' }).nullable();
 const Options = z.object({
   title: z.string().trim().min(1, 'Please give the assignment a title.').max(120, 'Titles are limited to 120 characters.'),
+  mode: z.enum(['exam', 'practice']),
   opensAt: Time,
   closesAt: Time,
   timeLimitMinutes: z.number().int().min(1).max(MAX_TIME_LIMIT_MINUTES).nullable(),

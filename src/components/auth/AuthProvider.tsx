@@ -1,5 +1,6 @@
 "use client";
 
+import { announceAppUpdated, APP_UPDATED, isStaleDeployment } from "@/lib/app-updated";
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useState } from "react";
 import {
   createUserWithEmailAndPassword,
@@ -127,7 +128,17 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       callAction: async (fn) => {
         const current = clientAuth().currentUser;
         if (!current) return { success: false, error: "Please sign in.", code: "unauthenticated" };
-        const result = await fn(await current.getIdToken());
+        let result: Awaited<ReturnType<typeof fn>>;
+        try {
+          result = await fn(await current.getIdToken());
+        } catch (error) {
+          // A page from before a deploy, or no connection: never leave a spinner running.
+          if (isStaleDeployment(error)) {
+            announceAppUpdated();
+            return { success: false, error: APP_UPDATED };
+          }
+          return { success: false, error: "Couldn't reach TestMaker. Check your connection and try again." };
+        }
         if (result.code === "unauthenticated") await signOut();
         return result;
       },

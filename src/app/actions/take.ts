@@ -3,6 +3,7 @@
 import { headers } from 'next/headers';
 import { z } from 'zod';
 import type { JoinResult, PublicAssignmentInfo, StudentExamView } from '@/lib/exam-types';
+import type { PracticeFeedback } from '@/lib/practice';
 import { clientIpFrom, RateLimiter } from '@/lib/rate-limit';
 import type { ActionResult } from '@/lib/types';
 import * as repo from '@/server/attempts-repo';
@@ -90,4 +91,14 @@ export async function submitExam(token: string): Promise<ActionResult<StudentExa
 /** The student switched away from the exam (tab, window, app). Informational only. */
 export async function recordFocusLoss(token: string): Promise<ActionResult> {
   return run(() => repo.recordFocusLoss(Token.parse(token)));
+}
+
+/** Practice mode: check one answer (the first try is graded; retries until it's right). */
+export async function checkExamAnswer(token: string, questionId: string, option: string): Promise<ActionResult<PracticeFeedback>> {
+  return run(() => repo.checkAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId), z.string().min(1).max(2_000).parse(option)));
+}
+
+/** Practice mode: after a wrong try, show the answer and end the question. */
+export async function revealExamAnswer(token: string, questionId: string): Promise<ActionResult<PracticeFeedback>> {
+  return run(() => repo.revealAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId)));
 }

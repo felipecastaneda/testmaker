@@ -1,11 +1,19 @@
 import type { Metadata } from "next";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
 import "./globals.css";
 import { Toaster } from "@/components/ui/toaster";
+import { UpdateBanner } from "@/components/app/UpdateBanner";
 import { AuthProvider } from "@/components/auth/AuthProvider";
 import { CoursesProvider } from "@/hooks/use-courses";
 
-const inter = Inter({ subsets: ["latin"], weight: ["400", "500", "600", "700", "800", "900"], variable: "--font-inter" });
+// Inter is bundled with the app (variable font, latin incl. accents and ñ), so builds never
+// depend on downloading it from Google Fonts (that download failed App Hosting builds twice).
+const inter = localFont({
+  src: "../../node_modules/@fontsource-variable/inter/files/inter-latin-wght-normal.woff2",
+  weight: "100 900",
+  variable: "--font-inter",
+  display: "swap",
+});
 
 export const metadata: Metadata = {
   title: "TestMaker - Professional AI Test Generation",
@@ -24,6 +32,7 @@ export default function RootLayout({
           <CoursesProvider>
             {children}
             <Toaster />
+            <UpdateBanner />
           </CoursesProvider>
         </AuthProvider>
       </body>

@@ -1,4 +1,5 @@
 import type { StudentResult } from "./grading";
+import type { AssignmentMode, PracticeFeedback } from "./practice";
 import type { StudentQuestion } from "./student-view";
 import type { StudentIdentity, StudentSso } from "./student-identity";
 import type { AssignmentAvailability } from "./types";
@@ -25,6 +26,11 @@ export interface PublicAssignmentInfo {
 /** Everything a student's browser gets about their own attempt. Never the answer key. */
 export interface StudentExamView {
   title: string;
+  mode: AssignmentMode;
+  /** Practice mode: feedback per question already checked. */
+  practice?: Record<string, PracticeFeedback>;
+  /** Practice mode: may the student ask to see the answer after a wrong try? */
+  canReveal?: boolean;
   studentName: string;
   status: "in_progress" | "submitted";
   /** ISO; null = no deadline. */

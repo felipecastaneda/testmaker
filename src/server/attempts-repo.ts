@@ -7,6 +7,7 @@ import { attemptIsOver, availabilityOf, DEFAULT_MAX_STUDENTS, isValidJoinCode, n
 import type { JoinResult, PublicAssignmentInfo, StudentExamView } from "@/lib/exam-types";
 import { attemptDeadline, cleanName, gradeAttempt, studentKeyOf, studentResult, type AttemptGrade } from "@/lib/grading";
 import { orderOptions } from "@/lib/question-utils";
+import { applyTry, EMPTY_PRACTICE, feedbackFor, isRight, modeOf, type PracticeFeedback, type PracticeState } from "@/lib/practice";
 import { domainHint, emailAllowed, identityOf } from "@/lib/student-identity";
 import { toStudentQuestion } from "@/lib/student-view";
 import type { AssignmentStatus, QuestionData } from "@/lib/types";
@@ -158,8 +159,10 @@ async function buildView(ctx: AttemptContext): Promise<StudentExamView> {
   const attemptId = ctx.attemptRef.id;
   const ordered = (ctx.attempt.order as string[]).map((id) => questions.get(id)).filter((q): q is StoredQuestion => !!q);
   const answers = (ctx.attempt.answers ?? {}) as Record<string, string>;
+  const mode = modeOf(ctx.assignment.mode);
   const view: StudentExamView = {
     title: ctx.assignment.title,
+    mode,
     studentName: ctx.attempt.studentName,
     status: ctx.attempt.submittedAt ? "submitted" : "in_progress",
     deadline: ctx.attempt.deadline ?? null,
@@ -168,6 +171,16 @@ async function buildView(ctx: AttemptContext): Promise<StudentExamView> {
     answers,
     totalPoints: ctx.assignment.totalPoints,
   };
+  if (mode === "practice") {
+    const showAnswers = ctx.assignment.showCorrectAnswers === true;
+    const states = (ctx.attempt.practice ?? {}) as Record<string, PracticeState>;
+    view.canReveal = showAnswers;
+    view.practice = {};
+    for (const q of ordered) {
+      const feedback = states[q.id] ? feedbackFor(q, states[q.id], showAnswers) : null;
+      if (feedback) view.practice[q.id] = feedback;
+    }
+  }
   if (ctx.attempt.submittedAt) {
     view.submittedAt = ctx.attempt.submittedAt;
     view.submittedBy = ctx.attempt.submittedBy;
@@ -325,6 +338,8 @@ export async function getExamView(token: string): Promise<StudentExamView> {
 export async function saveAnswer(token: string, questionId: string, option: string | null): Promise<void> {
   const ctx = await finishIfOver(await loadAttempt(token));
   if (ctx.attempt.submittedAt) throw new UserFacingError("This exam has already been submitted.");
+  // In practice mode the graded answer is the first checked try, so answers only come from checkAnswer.
+  if (modeOf(ctx.assignment.mode) === "practice") throw new UserFacingError("Use Check to answer in practice mode.");
   if (!(ctx.attempt.order as string[]).includes(questionId)) throw new UserFacingError("That question isn't part of this exam.");
   if (option !== null) {
     const q = (await ctx.assignmentRef.collection(QUESTIONS).doc(questionId).get()).data() as StoredQuestion | undefined;
@@ -336,6 +351,62 @@ export async function saveAnswer(token: string, questionId: string, option: stri
     "updatedAt",
     new Date().toISOString()
   );
+}
+
+// ---------------------------------------------------------------------------
+// Practice mode
+// ---------------------------------------------------------------------------
+
+/**
+ * Check one try in practice mode. The first try becomes the graded answer; later tries only
+ * update the practice record. In a transaction, so two quick taps can't both be "first".
+ */
+export async function checkAnswer(token: string, questionId: string, option: string): Promise<PracticeFeedback> {
+  return updatePractice(token, questionId, (state, q, ctx) => {
+    if (!orderOptions(q, ctx.attemptRef.id).includes(option)) throw new UserFacingError("That answer isn't one of the options.");
+    return { state: applyTry(state, isRight(q, option), option), firstAnswer: option };
+  });
+}
+
+/** After at least one wrong try: show the answer and end the question (only if the professor shows answers). */
+export async function revealAnswer(token: string, questionId: string): Promise<PracticeFeedback> {
+  return updatePractice(token, questionId, (state, _q, ctx) => {
+    if (ctx.assignment.showCorrectAnswers !== true) throw new UserFacingError("Your professor doesn't show answers for this practice.");
+    if (state.tries === 0) throw new UserFacingError("Try an answer first.");
+    return { state: state.solved ? state : { ...state, revealed: true }, firstAnswer: null };
+  });
+}
+
+async function updatePractice(
+  token: string,
+  questionId: string,
+  change: (state: PracticeState, q: StoredQuestion, ctx: AttemptContext) => { state: PracticeState; firstAnswer: string | null }
+): Promise<PracticeFeedback> {
+  const ctx = await finishIfOver(await loadAttempt(token));
+  if (modeOf(ctx.assignment.mode) !== "practice") throw new UserFacingError("This isn't a practice exam.");
+  if (!(ctx.attempt.order as string[]).includes(questionId)) throw new UserFacingError("That question isn't part of this exam.");
+  const q = (await ctx.assignmentRef.collection(QUESTIONS).doc(questionId).get()).data() as StoredQuestion | undefined;
+  if (!q) throw new UserFacingError("That question isn't part of this exam.");
+
+  return adminDb().runTransaction(async (tx) => {
+    const fresh = await tx.get(ctx.attemptRef);
+    const attempt = fresh.data()!;
+    if (attempt.submittedAt) throw new UserFacingError("This exam has already been submitted.");
+    if (attemptIsOver(ctx.assignment as Parameters<typeof attemptIsOver>[0], attempt)) {
+      throw new UserFacingError("Time is up: your answers have been submitted.");
+    }
+    const before = ((attempt.practice ?? {}) as Record<string, PracticeState>)[questionId] ?? EMPTY_PRACTICE;
+    const { state, firstAnswer } = change(before, q, ctx);
+    const now = new Date().toISOString();
+    const answers = (attempt.answers ?? {}) as Record<string, string>;
+    const isFirst = firstAnswer !== null && answers[questionId] === undefined && state.tries > before.tries;
+    if (isFirst) {
+      tx.update(ctx.attemptRef, new FieldPath("practice", questionId), state, new FieldPath("answers", questionId), firstAnswer, "updatedAt", now);
+    } else {
+      tx.update(ctx.attemptRef, new FieldPath("practice", questionId), state, "updatedAt", now);
+    }
+    return feedbackFor(q, state, ctx.assignment.showCorrectAnswers === true)!;
+  });
 }
 
 export async function submitAttempt(token: string): Promise<StudentExamView> {

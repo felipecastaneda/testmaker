@@ -34,6 +34,7 @@ function attempt(over: Partial<GradebookAttempt> & { answers: Record<string, str
     entry: null,
     hasScan: false,
     email: null,
+    tries: {},
     ...over,
   };
 }
