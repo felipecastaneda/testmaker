@@ -1,7 +1,7 @@
 import { expect, test, type Browser, type Page } from "@playwright/test";
 import { readFile } from "node:fs/promises";
 import { E2E } from "../../playwright.config";
-import { makePdf, makePptx } from "../fixtures/make-docs";
+import { makePdf, makePdfWithImage, makePptx } from "../fixtures/make-docs";
 import { getUid, readDoc, resetEmulators, seedLegacyTest, unauthenticatedRead, verifyEmail, writeDoc } from "./emulators";
 
 const STUDY_TEXT = [
@@ -1158,6 +1158,39 @@ test.describe.serial("TestMaker", () => {
     const [print] = await Promise.all([page.waitForEvent("popup"), page.getByRole("dialog").getByRole("button", { name: "Export", exact: true }).click()]);
     await expect(print.locator("img.qimg").first()).toHaveAttribute("alt", "Red square diagram");
     await print.close();
+  });
+
+  test("figures from documents: found in a PDF, sent with the text, attached to a question", async ({ page }) => {
+    await signIn(page, E2E.teacher);
+    // A real JPEG (a screenshot) embedded in a PDF page, plus a tiny logo-sized copy to ignore.
+    const jpeg = await page.screenshot({ type: "jpeg", clip: { x: 0, y: 0, width: 240, height: 180 } });
+    const pdf = makePdfWithImage(
+      [
+        "Photochromic lenses darken when exposed to ultraviolet light and clear again indoors.",
+        "They protect the eyes from UV light and reduce visual fatigue outdoors.",
+      ],
+      jpeg,
+      240,
+      180
+    );
+    await page.getByRole("button", { name: "Create New Test" }).click();
+    await page.locator("#file-upload").setInputFiles({ name: "lenses.pdf", mimeType: "application/pdf", buffer: Buffer.from(pdf) });
+    const figures = page.getByTestId("document-figures");
+    await expect(figures).toContainText("1 figure found");
+    await expect(figures.getByLabel("Use figures from the document")).toBeChecked();
+    await expect(figures.locator("img")).toHaveCount(1);
+
+    await page.getByLabel("Test Name").fill("Figure Quiz");
+    await page.getByLabel("Number of questions").fill("2");
+    await page.getByRole("button", { name: "Generate Questions" }).click();
+    await expect(page.getByRole("heading", { name: "Figure Quiz" })).toBeVisible();
+    await expect(page.getByTestId("question-card")).toHaveCount(2);
+    // One question (about a third) is about the figure and has it attached, with a description.
+    const withImage = page.getByTestId("question-card").filter({ has: page.getByTestId("question-image") });
+    await expect(withImage).toHaveCount(1);
+    const img = withImage.getByTestId("question-image").locator("img");
+    await expect(img).toHaveAttribute("alt", "Figure f1 from the document");
+    await expect.poll(() => img.evaluate((el: HTMLImageElement) => el.naturalWidth)).toBeGreaterThan(200);
   });
 
   test("courses: create, save into, move, archive and delete", async ({ page }) => {

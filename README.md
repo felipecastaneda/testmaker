@@ -131,6 +131,16 @@ production data or spends API credits. First run: `npx playwright install chromi
   (`src/lib/settings/resolve.ts`). The server enforces them: generation rejects models
   the organization hasn't enabled and adds the organization's and course's instructions
   to the prompt.
+- **Questions about figures in documents** (PDF and PowerPoint; *Use figures from the document*,
+  on by default when figures are found): the browser finds the pictures, from each PDF page's
+  operator list (cut out of the rendered page) or each slide's own image relationships
+  (`extractPdfFigures` / `extractPptxFigures` in `src/lib/document-parser.ts`). It drops icons
+  (< 120 px), backgrounds (> 70 % of the page) and anything on 3+ pages (logos), keeps up to 12
+  (`src/lib/figures.ts`), and shows them as a strip. Each generation batch gets the figures on its
+  pages (each figure to one batch only) as images; the AI may write up to about a third of the
+  questions about a figure (`figureId` + a description), one per figure. After saving, each used
+  figure is uploaded as that question's image; if that fails, the question is removed. Only the
+  professor's material goes to the AI.
 - **Images on questions** (*Edit & review* → *Add image*: choose, paste or drop; *Replace*,
   *Remove*, optional description for screen readers): one PNG/JPEG/WebP/GIF per question (no SVG),
   up to 10 MB chosen, scaled in the browser to 1600 px (`src/lib/image-upload.ts`); the server

@@ -22,6 +22,8 @@ async function main() {
         model: model.id,
         allowShortAnswer: false,
         allowEssay: false,
+        figures: [],
+        maxFigureQuestions: 0,
         difficulty: 'mixed',
         allowMultipleChoice: true,
         allowTrueFalse: true,

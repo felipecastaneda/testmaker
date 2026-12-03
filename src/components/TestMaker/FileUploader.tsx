@@ -10,6 +10,8 @@ import { listTests } from "@/app/actions/tests";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { useCourses } from "@/hooks/use-courses";
 import { extractTextFromFile, SUPPORTED_EXTENSIONS } from "@/lib/document-parser";
+import { extractFigures } from "@/lib/figure-extract";
+import type { DocumentFigure } from "@/lib/figures";
 import { MAX_DOCUMENT_CHARS } from "@/lib/generation";
 import { AVAILABLE_MODELS } from "@/ai/models";
 import type { DifficultySetting, QuestionType, SaveMode } from "@/lib/types";
@@ -26,6 +28,8 @@ export interface GenerateRequest {
   questionTypes: QuestionType[];
   /** Models to use: the user's choice, limited to what the course's organization allows. */
   models: string[];
+  /** Pictures from the uploaded PDF/PowerPoint that questions may be about (empty when off or none). */
+  figures: DocumentFigure[];
 }
 
 interface FileUploaderProps {
@@ -80,6 +84,8 @@ export function FileUploader({ onContentReady, selectedModels }: FileUploaderPro
   const [existingTests, setExistingTests] = useState<{ name: string; courseId: string }[]>([]);
   const [pickedCourseId, setPickedCourseId] = useState<string | null>(null);
   const [fileName, setFileName] = useState<string | null>(null);
+  const [figures, setFigures] = useState<DocumentFigure[]>([]);
+  const [useFigures, setUseFigures] = useState(true);
   const [isParsing, setIsParsing] = useState(false);
   const [parseError, setParseError] = useState<string | null>(null);
   const [pickedDifficulty, setDifficulty] = useState<DifficultySetting | null>(null);
@@ -145,6 +151,8 @@ export function FileUploader({ onContentReady, selectedModels }: FileUploaderPro
         throw new Error("No readable text was found in this file.");
       }
       setContent(text);
+      // Figures are optional: a failure here never blocks generating from the text.
+      setFigures(await extractFigures(file));
       setFileName(file.name);
       if (!testName && saveMode === "new_version") {
         setTestName(file.name.replace(/\.[^.]+$/, "").replace(/[_-]+/g, " "));
@@ -162,6 +170,7 @@ export function FileUploader({ onContentReady, selectedModels }: FileUploaderPro
     setFileName(null);
     setContent("");
     setParseError(null);
+    setFigures([]);
   };
 
   const trimmedContent = content.trim();
@@ -184,6 +193,7 @@ export function FileUploader({ onContentReady, selectedModels }: FileUploaderPro
       difficulty,
       questionTypes,
       models,
+      figures: useFigures ? figures : [],
     });
   };
 
@@ -434,6 +444,33 @@ export function FileUploader({ onContentReady, selectedModels }: FileUploaderPro
               </div>
             )}
           </Card>
+
+          {figures.length > 0 && (
+            <div className="space-y-2 rounded-xl border border-slate-200 bg-white p-3" data-testid="document-figures">
+              <label className="flex items-center gap-2 text-sm font-medium cursor-pointer">
+                <input type="checkbox" checked={useFigures} onChange={(e) => setUseFigures(e.target.checked)} />
+                Use figures from the document
+                <span className="text-xs font-normal text-muted-foreground">
+                  {figures.length} {figures.length === 1 ? "figure" : "figures"} found
+                </span>
+              </label>
+              <div className={`flex gap-2 overflow-x-auto pb-1 ${useFigures ? "" : "opacity-40"}`}>
+                {figures.map((f) => (
+                  // eslint-disable-next-line @next/next/no-img-element -- a local preview (data: URL)
+                  <img
+                    key={f.id}
+                    src={`data:image/jpeg;base64,${f.base64}`}
+                    alt={`Figure on page ${f.page}`}
+                    title={`Page ${f.page}`}
+                    className="h-16 w-auto rounded border border-slate-200 object-contain bg-slate-50"
+                  />
+                ))}
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                Some questions (up to about a third) will be about these pictures, with the picture attached. Logos and backgrounds are left out.
+              </p>
+            </div>
+          )}
 
           <div className="space-y-2">
             <label htmlFor="content" className="text-sm font-medium mb-1 flex items-center gap-2">
