@@ -180,12 +180,14 @@ describe("paper gradebook CSV", () => {
       hasScan: false,
       email: null,
       tries: {},
+      aiSuggestions: {},
     };
     const csv = gradebookCsv({
       assignment: { delivery: "paper" } as AssignmentSummary,
       questions: keys.map((k) => ({ id: k.id, question: k.question, correctAnswer: k.correctAnswer, options: [], points: 1, accepted: [] })),
       attempts: [attempt],
       classList: [],
+      aiGrading: false,
     });
     const lines = csv.replace(/^﻿/, "").trimEnd().split("\r\n");
     expect(lines[0]).toBe("Name,Student ID,Version,Entered,Saved,Score,Possible,Percent,Q1,Q2,Q3,Q4");

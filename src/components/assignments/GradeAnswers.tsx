@@ -1,14 +1,15 @@
 "use client";
 
 import { useMemo, useState } from "react";
-import { Check, Eye, EyeOff, Loader2 } from "lucide-react";
-import { gradeOpenAnswer, zeroBlankAnswers } from "@/app/actions/assignments";
+import { Check, Eye, EyeOff, Loader2, Sparkles } from "lucide-react";
+import { gradeOpenAnswer, suggestGrades, zeroBlankAnswers } from "@/app/actions/assignments";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { toast } from "@/hooks/use-toast";
 import type { GradebookAttempt, GradebookQuestion, GradebookView } from "@/lib/gradebook";
 import { formatPoints } from "@/lib/question-utils";
+import { suggestionTotal } from "@/lib/ai-grading";
 
 interface GradeAnswersProps {
   assignmentId: string;
@@ -40,6 +41,46 @@ export function GradeAnswers({ assignmentId, view, canEdit, onChanged, onViewSca
   const pendingFor = (x: GradebookQuestion) => submitted.filter((a) => a.grade!.perQuestion[x.id]?.status === "pending").length;
   const shown = submitted.filter((a) => !onlyPending || a.grade!.perQuestion[q.id]?.status === "pending");
   const blanks = submitted.filter((a) => a.source !== "paper" && blank(a, q.id) && a.grade!.perQuestion[q.id]?.status === "pending").length;
+
+  const isPending = (a: GradebookAttempt) => a.grade!.perQuestion[q.id]?.status === "pending";
+  // Answers the AI could look at: written online, not blank, ungraded, no suggestion yet.
+  const suggestable = submitted.filter((a) => a.source !== "paper" && !blank(a, q.id) && isPending(a) && !a.aiSuggestions[q.id]).length;
+  const withSuggestion = shown.filter((a) => isPending(a) && a.aiSuggestions[q.id]);
+
+  const suggest = async () => {
+    setBusy(true);
+    const result = await callAction((t) => suggestGrades(t, assignmentId, q.id));
+    setBusy(false);
+    if (!result.success || !result.data) {
+      toast({ title: "Couldn't get suggestions", description: result.error, variant: "destructive" });
+      return;
+    }
+    const { suggested, remaining } = result.data;
+    toast({
+      title: `Suggested scores for ${suggested} ${suggested === 1 ? "answer" : "answers"}`,
+      description: remaining ? `${remaining} more: click Suggest scores again.` : "Review each one, then save or accept them.",
+    });
+    await onChanged();
+  };
+
+  /** Save every pending answer shown that has a suggestion, exactly as suggested. */
+  const acceptAll = async () => {
+    if (!confirm(`Save the AI's suggested scores and comments for ${withSuggestion.length} ${withSuggestion.length === 1 ? "answer" : "answers"} as they are?`)) return;
+    setBusy(true);
+    let failed = 0;
+    for (const a of withSuggestion) {
+      const s = a.aiSuggestions[q.id];
+      const result = await callAction((t) => gradeOpenAnswer(t, assignmentId, a.id, q.id, s.criteria, s.comment));
+      if (!result.success) failed++;
+    }
+    setBusy(false);
+    toast(
+      failed
+        ? { title: `${failed} couldn't be saved`, description: "Try those again one by one.", variant: "destructive" }
+        : { title: `Saved ${withSuggestion.length} suggested ${withSuggestion.length === 1 ? "grade" : "grades"}` }
+    );
+    await onChanged();
+  };
 
   const zeroBlanks = async () => {
     setBusy(true);
@@ -85,7 +126,28 @@ export function GradeAnswers({ assignmentId, view, canEdit, onChanged, onViewSca
             Give 0 to {blanks} blank {blanks === 1 ? "answer" : "answers"}
           </Button>
         )}
+        {canEdit && view.aiGrading && suggestable > 0 && (
+          <Button variant="outline" size="sm" onClick={suggest} disabled={busy}>
+            {busy ? <Loader2 className="h-4 w-4 mr-1 animate-spin" /> : <Sparkles className="h-4 w-4 mr-1" />}
+            Suggest scores ({suggestable})
+          </Button>
+        )}
+        {canEdit && view.aiGrading && withSuggestion.length > 0 && (
+          <Button size="sm" onClick={acceptAll} disabled={busy}>
+            Accept {withSuggestion.length} {withSuggestion.length === 1 ? "suggestion" : "suggestions"}
+          </Button>
+        )}
       </div>
+      {canEdit && !view.aiGrading && (
+        <p className="text-xs text-muted-foreground -mt-2" data-testid="ai-grading-off">
+          AI score suggestions are off. An owner or admin can turn them on in Settings → Organization (only answer texts are sent, never names).
+        </p>
+      )}
+      {canEdit && view.aiGrading && (
+        <p className="text-xs text-muted-foreground -mt-2">
+          Suggestions are a starting point: check each one. Only the question, model answer, rubric and answer text are sent to the AI, never names or IDs.
+        </p>
+      )}
 
       <div className="rounded-xl border border-slate-100 bg-slate-50 p-4 space-y-2 text-sm">
         <p className="font-medium text-slate-800">{q.question}</p>
@@ -109,7 +171,8 @@ export function GradeAnswers({ assignmentId, view, canEdit, onChanged, onViewSca
         <ol className="space-y-3">
           {shown.map((attempt) => (
             <AnswerCard
-              key={`${attempt.id}:${q.id}`}
+              // Re-mounted when a suggestion arrives, so it fills the inputs.
+              key={`${attempt.id}:${q.id}:${attempt.aiSuggestions[q.id]?.at ?? ""}`}
               label={showNames ? `${attempt.studentName || attempt.studentId}` : `Student ${submitted.indexOf(attempt) + 1}`}
               attempt={attempt}
               question={q}
@@ -148,9 +211,14 @@ function AnswerCard({
   onSave: (criteria: Record<string, number>, comment: string) => Promise<boolean>;
 }) {
   const current = attempt.grade!.perQuestion[question.id];
+  const graded = current?.status === "graded";
+  // Ungraded: start from the AI's suggestion, if any. Graded: what the professor saved.
+  const suggestion = graded ? undefined : attempt.aiSuggestions[question.id];
   const rubric = question.rubric ?? [];
-  const [values, setValues] = useState<Record<string, number>>(() => Object.fromEntries(rubric.map((c) => [c.id, current?.criteria?.[c.id] ?? 0])));
-  const [comment, setComment] = useState(current?.comment ?? "");
+  const [values, setValues] = useState<Record<string, number>>(() =>
+    Object.fromEntries(rubric.map((c) => [c.id, (graded ? current?.criteria?.[c.id] : suggestion?.criteria[c.id]) ?? 0]))
+  );
+  const [comment, setComment] = useState((graded ? current?.comment : suggestion?.comment) ?? "");
   const [saving, setSaving] = useState(false);
   const total = Object.values(values).reduce((s, x) => s + (Number.isFinite(x) ? x : 0), 0);
   const valid = rubric.every((c) => Number.isFinite(values[c.id]) && values[c.id] >= 0 && values[c.id] <= c.points && Math.round(values[c.id] * 2) === values[c.id] * 2);
@@ -166,7 +234,14 @@ function AnswerCard({
             <Check className="h-3.5 w-3.5" /> Graded · {formatPoints(current.points)}
           </span>
         ) : (
-          <span className="text-xs text-amber-700">To grade</span>
+          <span className="text-xs text-amber-700">
+            To grade
+            {suggestion && (
+              <span className="ml-2 rounded-full bg-violet-50 border border-violet-200 px-2 py-0.5 text-violet-700" data-testid="ai-suggested">
+                AI suggestion: {formatPoints(suggestionTotal(suggestion))}
+              </span>
+            )}
+          </span>
         )}
       </div>
       {onPaper ? (
@@ -187,7 +262,14 @@ function AnswerCard({
         <div className="space-y-2">
           {rubric.map((c) => (
             <div key={c.id} className="flex items-center gap-2 text-sm">
-              <span className="flex-1 text-slate-700">{c.description}</span>
+              <span className="flex-1 text-slate-700">
+                {c.description}
+                {suggestion?.reasons[c.id] && (
+                  <span className="block text-[11px] text-violet-700" data-testid="ai-reason">
+                    AI: {suggestion.reasons[c.id]}
+                  </span>
+                )}
+              </span>
               <Button
                 type="button"
                 variant="ghost"

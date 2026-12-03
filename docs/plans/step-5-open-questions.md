@@ -1,6 +1,6 @@
 # Step 5: Open-ended questions, AI-assisted grading, item analysis
 
-Status: parts 1–3 built (2026-12-03) · Written 2026-12-03 · Builds on steps 2–4 (online and paper exams, gradebook, practice mode)
+Status: built (2026-12-03): parts 1–4 · Written 2026-12-03 · Builds on steps 2–4 (online and paper exams, gradebook, practice mode)
 
 ## Goal
 

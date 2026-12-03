@@ -71,3 +71,26 @@ export function fakeGenerate(
   }
   return out;
 }
+
+/**
+ * Deterministic stand-in for AI grading suggestions (e2e tests): a rubric line earns full points
+ * when the answer shares a word of 5+ letters with the model answer, otherwise 0.
+ */
+export function fakeSuggestGrades(input: {
+  modelAnswer: string;
+  rubric: { id: string; description: string; points: number }[];
+  answers: { key: string; text: string }[];
+}) {
+  const words = (s: string) => new Set(s.toLowerCase().match(/[a-záéíóúñ]{5,}/g) ?? []);
+  const model = words(input.modelAnswer);
+  return {
+    suggestions: input.answers.map((a) => {
+      const hit = [...words(a.text)].some((w) => model.has(w));
+      return {
+        key: a.key,
+        criteria: input.rubric.map((c) => ({ id: c.id, points: hit ? c.points : 0, reason: hit ? "Matches the model answer." : "Doesn't cover this point." })),
+        comment: hit ? "Good answer." : "Review this topic.",
+      };
+    }),
+  };
+}

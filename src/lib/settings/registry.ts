@@ -159,6 +159,16 @@ export const SETTINGS = {
     default: true,
     input: { kind: "boolean" },
   }),
+  "grading.aiSuggestions": define<boolean>({
+    label: "AI grading suggestions",
+    help: "Professors can ask the AI to suggest rubric points for written answers; they review and decide every score. Only the question, model answer, rubric and the answer text are sent: never names, student IDs or emails.",
+    group: "assignments",
+    scopes: ["org"],
+    lockable: false,
+    schema: z.boolean(),
+    default: false,
+    input: { kind: "boolean" },
+  }),
   "assignments.defaultTimeLimit": define<number>({
     label: "Default time limit (minutes)",
     help: "Pre-filled when you assign a test online. 0 means no time limit.",

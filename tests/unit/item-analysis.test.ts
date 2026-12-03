@@ -35,6 +35,7 @@ function attempt(i: number, answers: Record<string, string>, status: GradebookAt
     grade: gradeAttempt(keys, answers),
     focusLosses: 0,
     tries: {},
+    aiSuggestions: {},
     email: null,
     source: "online",
     variant: null,

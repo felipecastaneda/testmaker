@@ -3,6 +3,7 @@ import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "./admin";
 import { getAccessible, requireEditable, toSummary } from "./assignments-repo";
 import { finishExpiredAttempts, readQuestions, type StoredQuestion } from "./attempts-repo";
+import { aiGradingEnabled } from "./ai-grading-repo";
 import { readClassList } from "./paper-repo";
 import { deleteScan } from "./scans-store";
 import type { AuthedUser } from "./auth";
@@ -26,6 +27,7 @@ export async function getGradebook(user: AuthedUser, id: string): Promise<Gradeb
   const [snap, questions, attempts, classList] = await Promise.all([ref.get(), readQuestions(ref), ref.collection(ATTEMPTS).get(), readClassList(ref)]);
   return {
     classList: snap.get("delivery") === "paper" ? classList : [],
+    aiGrading: canEdit && (await aiGradingEnabled(snap.get("orgId"))),
     assignment: toSummary(snap.id, snap.data()!, canEdit, {
       started: attempts.size,
       submitted: attempts.docs.filter((d) => d.get("submittedAt")).length,
@@ -58,6 +60,7 @@ export async function getGradebook(user: AuthedUser, id: string): Promise<Gradeb
         entry: d.get("entry") ?? null,
         hasScan: !!d.get("scan"),
         email: d.get("email") ?? null,
+        aiSuggestions: d.get("aiSuggestion") ?? {},
         tries: Object.fromEntries(Object.entries((d.get("practice") ?? {}) as Record<string, { tries?: number }>).map(([k, v]) => [k, v?.tries ?? 0])),
       })
     ),
