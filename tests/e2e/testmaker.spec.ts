@@ -1106,6 +1106,60 @@ test.describe.serial("TestMaker", () => {
     await student.context().close();
   });
 
+  test("question images: add with a description, students see it, exams keep their copy, print includes it", async ({ page, browser }) => {
+    await signIn(page, E2E.teacher);
+    await generate(page, "Image Quiz", 2);
+    // Two small PNGs to upload (screenshots of the page itself).
+    const pngA = await page.screenshot({ clip: { x: 0, y: 0, width: 60, height: 40 } });
+    const pngB = await page.screenshot({ clip: { x: 0, y: 0, width: 90, height: 30 } });
+
+    const card = page.getByTestId("question-card").first();
+    await card.getByRole("button", { name: "Edit question" }).click();
+    await card.getByLabel("Add image").setInputFiles({ name: "diagram.png", mimeType: "image/png", buffer: pngA });
+    await expect(card.getByTestId("image-editor").locator("img")).toBeVisible();
+    await card.getByLabel("Image description").fill("Red square diagram");
+    await card.getByRole("button", { name: "Save changes" }).click();
+    const shown = card.getByTestId("question-image").locator("img");
+    await expect(shown).toHaveAttribute("alt", "Red square diagram");
+    await expect.poll(() => shown.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(60);
+
+    // Assign: the student sees the image (a working private link).
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByRole("heading", { name: "Image Quiz" })).toBeVisible();
+    const code = (await page.getByTestId("join-code").textContent())!;
+    const student = await otherPerson(browser);
+    await student.goto(`/take/${code}`);
+    await student.getByLabel("Full name").fill("Ivy");
+    await student.getByLabel("Student ID").fill("I-001");
+    await student.getByRole("button", { name: "Start exam" }).click();
+    const examImg = student.getByTestId("question-image").locator("img");
+    await expect(examImg).toHaveAttribute("alt", "Red square diagram");
+    await expect.poll(() => examImg.evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(60);
+    expect(await examImg.getAttribute("src")).toContain("assignment-images");
+
+    // Replacing the test's image doesn't change the exam.
+    await page.goto("/");
+    await page.getByRole("button", { name: "My Library" }).click();
+    await page.getByTestId("library-item").filter({ hasText: "Image Quiz" }).getByRole("button", { name: /Open Test/ }).click();
+    const card2 = page.getByTestId("question-card").first();
+    await card2.getByRole("button", { name: "Edit question" }).click();
+    await card2.getByLabel("Replace image").setInputFiles({ name: "new.png", mimeType: "image/png", buffer: pngB });
+    await card2.getByRole("button", { name: "Save changes" }).click();
+    await expect.poll(() => card2.getByTestId("question-image").locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(90);
+    // The description is kept when replacing.
+    await expect(card2.getByTestId("question-image").locator("img")).toHaveAttribute("alt", "Red square diagram");
+    await student.reload();
+    await expect.poll(() => student.getByTestId("question-image").locator("img").evaluate((img: HTMLImageElement) => img.naturalWidth)).toBe(60);
+    await student.context().close();
+
+    // The print view includes the image.
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    const [print] = await Promise.all([page.waitForEvent("popup"), page.getByRole("dialog").getByRole("button", { name: "Export", exact: true }).click()]);
+    await expect(print.locator("img.qimg").first()).toHaveAttribute("alt", "Red square diagram");
+    await print.close();
+  });
+
   test("courses: create, save into, move, archive and delete", async ({ page }) => {
     await signIn(page, E2E.teacher);
     await page.getByRole("button", { name: "My Library" }).click();

@@ -1,6 +1,7 @@
 import { createZip } from "./zip-writer";
 import { formatPoints, isOpen, optionLetter, orderOptions, pointsOf, totalPoints } from "./question-utils";
 import { seededShuffle } from "./utils";
+import { altOr, questionImage } from "./question-images";
 import type { QuestionData } from "./types";
 
 export interface VariantQuestion {
@@ -54,12 +55,12 @@ export function toPlainText(title: string, variants: TestVariant[]): string {
         .map(({ question, options, correctIndex }, i) =>
           isOpen(question)
             ? [
-                `Q${i + 1} (${formatPoints(pointsOf(question))}, ${openLabel(question)}): ${question.question}`,
+                `Q${i + 1} (${formatPoints(pointsOf(question))}, ${openLabel(question)}): ${question.question}${imageNote(question, i + 1)}`,
                 `Model answer: ${question.correctAnswer}`,
                 ...(question.rubric?.length ? [`Rubric: ${rubricText(question)}`] : []),
               ].join("\n")
             : [
-                `Q${i + 1} (${formatPoints(pointsOf(question))}): ${question.question}`,
+                `Q${i + 1} (${formatPoints(pointsOf(question))}): ${question.question}${imageNote(question, i + 1)}`,
                 ...options.map((opt, idx) => `   ${optionLetter(idx)}) ${opt}`),
                 `Answer: ${optionLetter(correctIndex)}) ${question.correctAnswer}`,
                 ...(question.explanation ? [`Why: ${question.explanation}`] : []),
@@ -92,6 +93,7 @@ export function toPrintableHtml(title: string, variants: TestVariant[]): string 
         .map(
           ({ question, options }, i) => `<section class="q">
             <p class="stem"><strong>${i + 1}.</strong> ${escapeHtml(question.question)} <span class="pts">(${formatPoints(pointsOf(question))})</span></p>
+            ${imageHtml(question, i + 1)}
             ${isOpen(question) ? writingLinesHtml(question) : `<ol type="A">${options.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ol>`}
           </section>`
         )
@@ -101,7 +103,7 @@ export function toPrintableHtml(title: string, variants: TestVariant[]): string 
           ({ question, correctIndex }, i) =>
             isOpen(question)
               ? `<li class="open">${i + 1}. <em>${openLabel(question)}</em> — ${escapeHtml(question.correctAnswer)}${question.rubric?.length ? `<br><small>Rubric: ${escapeHtml(rubricText(question))}</small>` : ""}</li>`
-              : `<li>${i + 1}. <strong>${optionLetter(correctIndex)}</strong> — ${escapeHtml(question.correctAnswer)}</li>`
+              : `<li>${i + 1}. <strong>${optionLetter(correctIndex)}</strong> — ${escapeHtml(question.correctAnswer)}${escapeHtml(imageNote(question, i + 1))}</li>`
         )
         .join("");
       return `<div class="${vIdx > 0 ? "page" : ""}">
@@ -157,14 +159,46 @@ function paragraph(text: string, opts: { bold?: boolean; size?: number; indent?:
   return `<w:p><w:pPr>${pPr}</w:pPr><w:r>${rPr ? `<w:rPr>${rPr}</w:rPr>` : ""}<w:t xml:space="preserve">${xml(text)}</w:t></w:r></w:p>`;
 }
 
-export function buildDocxDocumentXml(title: string, variants: TestVariant[]): string {
+/** A picture embedded in the Word file: relationship id, file in word/media, size in EMU. */
+export interface DocxImage {
+  rId: string;
+  file: string;
+  cx: number;
+  cy: number;
+}
+
+const EMU_PER_PX = 9525;
+/** At most 6 in wide and 3.2 in high on the page. */
+const MAX_CX = 6 * 914400;
+const MAX_CY = 3.2 * 914400;
+
+/** Size an image (pixels) for the page, keeping its proportions. */
+export function docxExtent(width: number, height: number): { cx: number; cy: number } {
+  const cx = width * EMU_PER_PX;
+  const cy = height * EMU_PER_PX;
+  const scale = Math.min(1, MAX_CX / cx, MAX_CY / cy);
+  return { cx: Math.round(cx * scale), cy: Math.round(cy * scale) };
+}
+
+function picture(img: DocxImage, n: number, alt: string): string {
+  return `<w:p><w:pPr><w:ind w:left="360"/><w:spacing w:after="80"/></w:pPr><w:r><w:drawing><wp:inline distT="0" distB="0" distL="0" distR="0"><wp:extent cx="${img.cx}" cy="${img.cy}"/><wp:docPr id="${n}" name="Image ${n}" descr="${xml(alt)}"/><a:graphic><a:graphicData uri="http://schemas.openxmlformats.org/drawingml/2006/picture"><pic:pic><pic:nvPicPr><pic:cNvPr id="${n}" name="Image ${n}"/><pic:cNvPicPr/></pic:nvPicPr><pic:blipFill><a:blip r:embed="${img.rId}"/><a:stretch><a:fillRect/></a:stretch></pic:blipFill><pic:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="${img.cx}" cy="${img.cy}"/></a:xfrm><a:prstGeom prst="rect"><a:avLst/></a:prstGeom></pic:spPr></pic:pic></a:graphicData></a:graphic></wp:inline></w:drawing></w:r></w:p>`;
+}
+
+/** `images`: picture per image URL (from toDocx); questions whose image couldn't be loaded get a note instead. */
+export function buildDocxDocumentXml(title: string, variants: TestVariant[], images: Map<string, DocxImage> = new Map()): string {
   const body: string[] = [];
+  let pictureId = 1;
   variants.forEach((variant, vIdx) => {
     const heading = variantTitle(title, variant, variants.length);
     body.push(paragraph(heading, { bold: true, size: 36, pageBreakBefore: vIdx > 0, spaceAfter: 120 }));
     body.push(paragraph(`${summary(variant)}    Name: ____________________    Date: __________    Score: ______`, { spaceAfter: 360 }));
     variant.questions.forEach(({ question, options }, i) => {
       body.push(paragraph(`${i + 1}. ${question.question} (${formatPoints(pointsOf(question))})`, { bold: true, spaceAfter: 60 }));
+      const img = questionImage(question);
+      if (img) {
+        const embedded = images.get(img.url);
+        body.push(embedded ? picture(embedded, pictureId++, altOr(img, i + 1)) : paragraph(`[Image: ${altOr(img, i + 1)}]`, { indent: 360, spaceAfter: 60 }));
+      }
       if (isOpen(question)) {
         for (let l = 0; l < writingLineCount(question); l++) body.push(paragraph("_".repeat(80), { indent: 360, spaceAfter: 120 }));
       } else {
@@ -176,9 +210,9 @@ export function buildDocxDocumentXml(title: string, variants: TestVariant[]): st
     variant.questions.forEach(({ question, correctIndex }, i) => {
       body.push(
         paragraph(
-          isOpen(question)
+          (isOpen(question)
             ? `${i + 1}. (${openLabel(question)}) ${question.correctAnswer}${question.rubric?.length ? `  Rubric: ${rubricText(question)}` : ""}`
-            : `${i + 1}. ${optionLetter(correctIndex)} — ${question.correctAnswer}`,
+            : `${i + 1}. ${optionLetter(correctIndex)} — ${question.correctAnswer}`) + imageNote(question, i + 1),
           { spaceAfter: 40 }
         )
       );
@@ -186,22 +220,68 @@ export function buildDocxDocumentXml(title: string, variants: TestVariant[]): st
   });
 
   return `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main"><w:body>${body.join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+<w:document xmlns:w="http://schemas.openxmlformats.org/wordprocessingml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships" xmlns:wp="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing" xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" xmlns:pic="http://schemas.openxmlformats.org/drawingml/2006/picture"><w:body>${body.join("")}<w:sectPr><w:pgSz w:w="12240" w:h="15840"/><w:pgMar w:top="1440" w:right="1440" w:bottom="1440" w:left="1440" w:header="720" w:footer="720" w:gutter="0"/></w:sectPr></w:body></w:document>`;
+}
+
+/** Browser: download each question image once; WebP becomes PNG (older Word can't open WebP). Failures are skipped. */
+async function loadDocxImages(variants: TestVariant[]): Promise<{ map: Map<string, DocxImage>; files: { name: string; data: Uint8Array }[] }> {
+  const map = new Map<string, DocxImage>();
+  const files: { name: string; data: Uint8Array }[] = [];
+  const urls = [...new Set(variants.flatMap((v) => v.questions.map((q) => questionImage(q.question)?.url).filter((u): u is string => !!u)))];
+  for (const url of urls) {
+    try {
+      const blob = await (await fetch(url)).blob();
+      const bitmap = await createImageBitmap(blob);
+      let data: Uint8Array;
+      let ext: string;
+      if (blob.type === "image/png" || blob.type === "image/jpeg" || blob.type === "image/gif") {
+        data = new Uint8Array(await blob.arrayBuffer());
+        ext = blob.type === "image/jpeg" ? "jpeg" : blob.type.slice(6);
+      } else {
+        const canvas = document.createElement("canvas");
+        canvas.width = bitmap.width;
+        canvas.height = bitmap.height;
+        canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+        const png = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/png"));
+        if (!png) continue;
+        data = new Uint8Array(await png.arrayBuffer());
+        ext = "png";
+      }
+      const n = files.length + 1;
+      const file = `image${n}.${ext}`;
+      files.push({ name: `word/media/${file}`, data });
+      map.set(url, { rId: `rIdImg${n}`, file, ...docxExtent(bitmap.width, bitmap.height) });
+      bitmap.close();
+    } catch {
+      // Not reachable (deleted, offline): the question gets a text note instead.
+    }
+  }
+  return { map, files };
 }
 
 export async function toDocx(title: string, variants: TestVariant[]): Promise<Blob> {
+  const { map, files } = await loadDocxImages(variants);
+  const relationships = [...map.values()]
+    .map((img) => `<Relationship Id="${img.rId}" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/image" Target="media/${img.file}"/>`)
+    .join("");
   const zip = await createZip([
     {
       name: "[Content_Types].xml",
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
-<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
+<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Default Extension="png" ContentType="image/png"/><Default Extension="jpeg" ContentType="image/jpeg"/><Default Extension="gif" ContentType="image/gif"/><Override PartName="/word/document.xml" ContentType="application/vnd.openxmlformats-officedocument.wordprocessingml.document.main+xml"/></Types>`,
     },
     {
       name: "_rels/.rels",
       data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>`,
     },
-    { name: "word/document.xml", data: buildDocxDocumentXml(title, variants) },
+    {
+      name: "word/_rels/document.xml.rels",
+      data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${relationships}</Relationships>`,
+    },
+    { name: "word/document.xml", data: buildDocxDocumentXml(title, variants, map) },
+    ...files,
   ]);
   return new Blob([zip as BlobPart], {
     type: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
@@ -228,17 +308,22 @@ export function toGift(title: string, questions: QuestionData[]): string {
     questions
       .map((q, i) => {
         const name = `::Q${i + 1}::`;
+        // With an image, the question text is HTML so Moodle shows the picture (via its link).
+        const img = questionImage(q);
+        const text = img
+          ? `[html]${escapeGift(`${escapeHtml(q.question)}<br><img src="${escapeHtml(img.url)}" alt="${escapeHtml(altOr(img, i + 1))}">`)}`
+          : escapeGift(q.question);
         if (isOpen(q)) {
           // Moodle "essay": graded by hand; the model answer and rubric go in the general feedback.
           const notes = [`Model answer: ${q.correctAnswer}`, ...(q.rubric?.length ? [`Rubric: ${rubricText(q)}`] : [])].join(" ");
-          return `${name}${escapeGift(q.question)} {####${escapeGift(notes)}}`;
+          return `${name}${text} {####${escapeGift(notes)}}`;
         }
         const feedback = q.explanation ? ` ####${escapeGift(q.explanation)}` : "";
         if (q.type === "true_false") {
-          return `${name}${escapeGift(q.question)} {${q.correctAnswer === "True" ? "TRUE" : "FALSE"}${feedback}}`;
+          return `${name}${text} {${q.correctAnswer === "True" ? "TRUE" : "FALSE"}${feedback}}`;
         }
         const answers = [`=${escapeGift(q.correctAnswer)}`, ...q.distractors.map((d) => `~${escapeGift(d)}`)];
-        return `${name}${escapeGift(q.question)} {\n  ${answers.join("\n  ")}\n ${feedback}\n}`;
+        return `${name}${text} {\n  ${answers.join("\n  ")}\n ${feedback}\n}`;
       })
       .join("\n\n") +
     "\n"
@@ -300,4 +385,20 @@ export const writingLineCount = (q: Pick<QuestionData, "type">) => (q.type === "
 
 function writingLinesHtml(q: Pick<QuestionData, "type">): string {
   return `<div class="lines">${'<div class="line"></div>'.repeat(writingLineCount(q))}</div>`;
+}
+
+// ---------------------------------------------------------------------------
+// Question images in exports
+// ---------------------------------------------------------------------------
+
+/** `<img>` for print/PDF and paper booklets (empty when the question has no image). */
+export function imageHtml(q: Pick<QuestionData, "image" | "imageUrl">, n: number): string {
+  const img = questionImage(q);
+  return img ? `<img class="qimg" src="${escapeHtml(img.url)}" alt="${escapeHtml(altOr(img, n))}">` : "";
+}
+
+/** "[Image: plant cell diagram]" for answer keys and plain text. */
+export function imageNote(q: Pick<QuestionData, "image" | "imageUrl">, n: number): string {
+  const img = questionImage(q);
+  return img ? ` [Image: ${altOr(img, n)}]` : "";
 }

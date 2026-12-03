@@ -4,6 +4,7 @@ import { z } from 'zod';
 import type {
   ActionResult,
   QuestionData,
+  QuestionImage,
   SaveMode,
   SaveTestOutcome,
   StoredTest,
@@ -13,6 +14,7 @@ import type {
 import { UserFacingError, withUser } from '@/server/action-result';
 import { serverConfig } from '@/server/config';
 import * as repo from '@/server/tests-repo';
+import { validImage } from '@/server/images-store';
 import { isOpen, MAX_POINTS, MAX_RUBRIC_CRITERIA, normalizeTags, withRubricPoints } from '@/lib/question-utils';
 import { ensureUserWorkspace, listViewableCourseIds } from '@/server/workspace';
 
@@ -42,6 +44,7 @@ const QuestionSchema = z
     explanation: z.string().max(5_000).optional(),
     sourceQuote: z.string().max(5_000).optional(),
     imageUrl: z.string().url().max(2_000).optional(),
+    image: z.custom<QuestionImage>((v) => validImage(v), 'Invalid image.').optional(),
     sourceModel: z.string().max(100).optional(),
     points: z.number().min(0).max(MAX_POINTS).multipleOf(0.5, 'Points must be whole or half numbers.').optional(),
     // Cleaned the same way the editor and the AI output are.
@@ -121,5 +124,20 @@ export async function restoreVersion(idToken: string, testId: string, version: n
   return withUser(idToken, (user) => {
     if (!Number.isInteger(version) || version < 1) throw new UserFacingError('Invalid version.');
     return repo.restoreVersion(user, testId, version);
+  });
+}
+
+/** Upload an image for a question (base64, already scaled in the browser). Returns the image to save on the question. */
+export async function uploadQuestionImage(
+  idToken: string,
+  testId: string,
+  upload: { base64: string; width: number; height: number }
+): Promise<ActionResult<QuestionImage>> {
+  return withUser(idToken, (user) => {
+    const u = z
+      .object({ base64: z.string().min(1).max(3_000_000), width: z.number().min(1).max(10_000), height: z.number().min(1).max(10_000) })
+      .safeParse(upload);
+    if (!u.success) throw new UserFacingError('That image couldn’t be read.');
+    return repo.uploadQuestionImage(user, z.string().min(1).max(200).parse(testId), Buffer.from(u.data.base64, 'base64'), u.data);
   });
 }

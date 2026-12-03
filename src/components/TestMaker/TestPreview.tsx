@@ -6,7 +6,8 @@ import { AssignDialog } from "@/components/assignments/AssignDialog";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/components/auth/AuthProvider";
-import { deleteQuestion, reorderQuestions, updateQuestion } from "@/app/actions/tests";
+import { deleteQuestion, reorderQuestions, updateQuestion, uploadQuestionImage } from "@/app/actions/tests";
+import { prepareImage } from "@/lib/image-upload";
 import { toast } from "@/hooks/use-toast";
 import { formatPoints, isOpen, orderOptions, totalPoints } from "@/lib/question-utils";
 import { shuffle } from "@/lib/utils";
@@ -70,6 +71,14 @@ export function TestPreview({ questions, setQuestions, onReset, testId, testName
       percentage: possible === 0 ? 0 : Math.round((earned / possible) * 100),
     };
   }, [questions, answers]);
+
+  // Images upload to the saved test; the question itself is saved with the editor's Save.
+  const uploadImage = async (file: File) => {
+    const prepared = await prepareImage(file);
+    const result = await callAction((token) => uploadQuestionImage(token, testId!, prepared));
+    if (!result.success || !result.data) throw new Error(result.error ?? "Couldn't upload the image.");
+    return result.data;
+  };
 
   const startAttempt = (nextMode: ViewMode = mode) => {
     setAnswers({});
@@ -219,6 +228,7 @@ export function TestPreview({ questions, setQuestions, onReset, testId, testName
             onSelect={(option) => setAnswers((prev) => ({ ...prev, [q.id]: option }))}
             onSave={saveQuestion}
             onDelete={() => removeQuestion(q)}
+            onUploadImage={testId ? uploadImage : undefined}
           />
         ))}
       </div>

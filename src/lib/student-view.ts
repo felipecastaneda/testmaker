@@ -1,4 +1,5 @@
 import { isOpen, OPEN_MAX_LENGTH, orderOptions, pointsOf } from "./question-utils";
+import { questionImage, type ShownImage } from "./question-images";
 import type { QuestionData, QuestionType } from "./types";
 
 /**
@@ -13,6 +14,8 @@ export interface StudentQuestion {
   options: string[];
   points: number;
   imageUrl?: string;
+  /** The question's image (link, description, size). */
+  image?: ShownImage;
   /** Written-answer questions (no options): the most characters accepted. */
   maxLength?: number;
 }
@@ -25,7 +28,9 @@ export function toStudentQuestion(q: QuestionData, seed: string): StudentQuestio
     options: orderOptions(q, seed),
     points: pointsOf(q),
   };
-  if (q.imageUrl) view.imageUrl = q.imageUrl;
+  const image = questionImage(q);
+  if (image) view.image = image;
+  if (q.imageUrl && !q.image) view.imageUrl = q.imageUrl;
   if (isOpen(q)) view.maxLength = q.type === "essay" ? OPEN_MAX_LENGTH.essay : OPEN_MAX_LENGTH.short_answer;
   return view;
 }

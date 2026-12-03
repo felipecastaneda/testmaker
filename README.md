@@ -131,6 +131,17 @@ production data or spends API credits. First run: `npx playwright install chromi
   (`src/lib/settings/resolve.ts`). The server enforces them: generation rejects models
   the organization hasn't enabled and adds the organization's and course's instructions
   to the prompt.
+- **Images on questions** (*Edit & review* → *Add image*: choose, paste or drop; *Replace*,
+  *Remove*, optional description for screen readers): one PNG/JPEG/WebP/GIF per question (no SVG),
+  up to 10 MB chosen, scaled in the browser to 1600 px (`src/lib/image-upload.ts`); the server
+  checks the file's real type and size. Stored in Cloud Storage at
+  `question-images/{testId}/{id}.{ext}` with a random download token: a private, unguessable link
+  given only to people who can see the question (`src/server/images-store.ts`). Assigning copies
+  images to `assignment-images/{assignmentId}/…` with their own links, so replacing a test's image
+  never changes an exam. Shown in the editor, *Take test*, online exams and practice (tap to
+  enlarge); printed in print/PDF and paper booklets; embedded in Word; linked in GIFT; noted as
+  "[Image: …]" in keys; left out of Aiken. Deleted with the test or assignment. Save is disabled
+  while an image uploads.
 - **Open questions** (*Short answer* and *Essay* in Question types): the student writes the
   answer. The question keeps a **model answer** (stored in `correctAnswer`, no distractors) and a
   **rubric** (`rubric: [{ id, description, points }]`, up to 8 lines) whose points are the
@@ -301,6 +312,7 @@ assignments/{id}/meta/classList              entries [{id, name}] (paper exams, 
 assignments/{id}/attempts/{attemptId}        tokenHash, student name/ID (+ uid, email with sign-in), deadline, order, answers, grade (paper: source, variant, entry, letters)
 joinCodes/{code}                             assignmentId
 Storage: paper-scans/{assignmentId}/{attemptId}.jpg   scanned answer sheet (paper exams)
+Storage: question-images/{testId}/{id}.{ext}, assignment-images/{assignmentId}/{id}.{ext}   question images
 orgs/{orgId}/config/sso                      school sign-in config (no secrets)
 _meta/platform                               signupMode, allowedEmails
 ```

@@ -3,6 +3,20 @@ import type { StudentIdentity, StudentSso } from "./student-identity";
 /** Choice questions are graded automatically; open ones (written answers) by the professor, with a rubric. */
 export type QuestionType = "multiple_choice" | "true_false" | "short_answer" | "essay";
 
+/** An image on a question, stored in Cloud Storage behind a private, unguessable link. */
+export interface QuestionImage {
+  id: string;
+  /** Storage path, e.g. question-images/{testId}/{id}.png */
+  path: string;
+  /** Download link with a random token (only given to people who can see the question). */
+  url: string;
+  contentType: string;
+  width: number;
+  height: number;
+  /** Description for screen readers (optional). */
+  alt: string;
+}
+
 /** One rubric line, e.g. "Names both reactants", 2 pts. */
 export interface RubricCriterion {
   id: string;
@@ -26,7 +40,10 @@ export interface QuestionData {
   explanation?: string;
   /** Verbatim passage from the source document that supports the answer. */
   sourceQuote?: string;
+  /** Legacy (tests from before accounts): an image URL. New images use `image`. */
   imageUrl?: string;
+  /** A diagram, chart or photo shown with the question. */
+  image?: QuestionImage;
   sourceModel?: string;
   /** Points this question is worth. Missing means 1. */
   points?: number;

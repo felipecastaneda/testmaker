@@ -24,7 +24,7 @@ const FORMATS: { id: Format; label: string; help: string; variants: boolean }[] 
   { id: "docx", label: "Word (.docx)", help: "Editable Word document with an answer key.", variants: true },
   { id: "txt", label: "Plain text", help: "Simple text file with answers and explanations.", variants: true },
   { id: "gift", label: "Moodle (GIFT)", help: "Import into a Moodle question bank. Keeps explanations as feedback.", variants: false },
-  { id: "aiken", label: "Moodle (Aiken)", help: "Simplest Moodle import format, also accepted by several other LMSs. Multiple choice only: written-answer questions are left out (GIFT keeps them as essays).", variants: false },
+  { id: "aiken", label: "Moodle (Aiken)", help: "Simplest Moodle import format, also accepted by several other LMSs. Multiple choice only, text only: written-answer questions and images are left out (GIFT keeps both).", variants: false },
 ];
 
 interface ExportDialogProps {

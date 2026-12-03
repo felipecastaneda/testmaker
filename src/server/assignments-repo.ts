@@ -7,6 +7,7 @@ import { UserFacingError } from "./errors";
 import { loadTest } from "./tests-repo";
 import { getCourseAccess, listViewableCourses, requireCourseAccess } from "./workspace";
 import { deleteAssignmentScans } from "./scans-store";
+import { copyImagesForAssignment, deleteAssignmentImages } from "./images-store";
 import { getDeliveryModes, getStudentSettings } from "./settings-repo";
 import { availabilityOf, DEFAULT_MAX_STUDENTS, makeJoinCode, validateAssignmentOptions } from "@/lib/assignments";
 import { paperProblem } from "@/lib/paper";
@@ -159,7 +160,9 @@ export async function createAssignment(
 
   // Frozen copy of the questions first; nothing points at it until the assignment exists.
   const writer = db.bulkWriter();
-  test.questions.forEach((q: QuestionData, position) => writer.set(ref.collection(QUESTIONS).doc(q.id), { ...q, position }));
+  // Images are copied too, so changing the test's images later never changes this exam.
+  const frozen = await copyImagesForAssignment(ref.id, test.questions);
+  frozen.forEach((q: QuestionData, position) => writer.set(ref.collection(QUESTIONS).doc(q.id), { ...q, position }));
   await writer.close();
 
   const base = {
@@ -206,6 +209,7 @@ export async function createAssignment(
       const taken = (error as { code?: number }).code === 6; // ALREADY_EXISTS
       if (!taken || attempt >= 4) {
         await db.recursiveDelete(ref);
+        await deleteAssignmentImages(ref.id);
         throw error;
       }
     }
@@ -272,6 +276,7 @@ export async function deleteAssignment(user: AuthedUser, id: string): Promise<vo
   const db = adminDb();
   await db.recursiveDelete(ref);
   if (snap.get("delivery") === "paper") await deleteAssignmentScans(id);
+  await deleteAssignmentImages(id);
   const joinCode = snap.get("joinCode");
   if (joinCode) await db.collection(JOIN_CODES).doc(joinCode).delete();
 }

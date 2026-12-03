@@ -1,4 +1,4 @@
-import { escapeHtml, openLabel, rubricText, writingLineCount, type TestVariant } from "./exporters";
+import { escapeHtml, imageHtml, openLabel, rubricText, writingLineCount, type TestVariant } from "./exporters";
 import { answerSheetSvg, sheetCodeBits } from "./paper-sheet";
 import { formatPoints, isOpen, optionLetter, pointsOf, totalPoints } from "./question-utils";
 import type { PaperOptions } from "./types";
@@ -33,6 +33,7 @@ export function paperPrintHtml(input: PaperPrintInput): string {
         .map(
           ({ question, options }, i) => `<section class="q">
             <p class="stem"><strong>${i + 1}.</strong> ${escapeHtml(question.question)} <span class="pts">(${formatPoints(pointsOf(question))})</span></p>
+            ${imageHtml(question, i + 1)}
             ${
               isOpen(question)
                 ? `<p class="write">Write your answer here (not on the answer sheet):</p><div class="lines">${'<div class="line"></div>'.repeat(writingLineCount(question))}</div>`

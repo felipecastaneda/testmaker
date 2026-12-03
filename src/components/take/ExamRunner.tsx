@@ -6,6 +6,7 @@ import { checkExamAnswer, getExam, recordFocusLoss, revealExamAnswer, saveExamAn
 import { Button } from "@/components/ui/button";
 import type { StudentExamView } from "@/lib/exam-types";
 import type { PracticeFeedback } from "@/lib/practice";
+import { altOr } from "@/lib/question-images";
 import { formatPoints, optionLetter } from "@/lib/question-utils";
 
 type SaveState = { kind: "idle" } | { kind: "saving" } | { kind: "saved" } | { kind: "error"; message: string };
@@ -181,9 +182,16 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
               </h2>
               <span className="text-[11px] text-muted-foreground whitespace-nowrap">{formatPoints(q.points)}</span>
             </div>
-            {q.imageUrl && (
-              // eslint-disable-next-line @next/next/no-img-element
-              <img src={q.imageUrl} alt={`Diagram for question ${i + 1}`} className="max-h-72 rounded-lg border" />
+            {(q.image ?? q.imageUrl) && (
+              // Tap to open full size in a new tab (small phone screens).
+              <a href={q.image?.url ?? q.imageUrl ?? ""} target="_blank" rel="noreferrer" className="block w-fit" data-testid="question-image">
+                {/* eslint-disable-next-line @next/next/no-img-element -- private Storage link */}
+                <img
+                  src={q.image?.url ?? q.imageUrl ?? ""}
+                  alt={altOr({ alt: q.image?.alt ?? "" }, i + 1)}
+                  className="max-h-80 max-w-full rounded-lg border bg-white"
+                />
+              </a>
             )}
             {q.maxLength ? (
               <WrittenAnswer
