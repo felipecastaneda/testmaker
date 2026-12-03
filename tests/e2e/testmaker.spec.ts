@@ -931,6 +931,68 @@ test.describe.serial("TestMaker", () => {
     await expect(page.getByTestId("version-averages")).toHaveText("By version: A 0% (1) · B 0% (1)");
   });
 
+  test("open questions: generate short answer and essay, edit the rubric, take, export", async ({ page }) => {
+    await signIn(page, E2E.teacher);
+    await page.getByRole("button", { name: "Create New Test" }).click();
+    const types = page.getByRole("group", { name: "Question types" });
+    await types.getByRole("button", { name: "Short answer" }).click();
+    await types.getByRole("button", { name: "Essay" }).click();
+    await types.getByRole("button", { name: "Multiple choice" }).click();
+    await expect(types.getByRole("button", { name: "Multiple choice" })).toHaveAttribute("aria-pressed", "false");
+    await page.getByLabel("Test Name").fill("Written Quiz");
+    await page.getByLabel("Number of questions").fill("2");
+    await page.getByLabel("Or Paste Content Directly").fill(STUDY_TEXT);
+    await page.getByRole("button", { name: "Generate Questions" }).click();
+    await expect(page.getByRole("heading", { name: "Written Quiz" })).toBeVisible();
+    await expect(page.getByText("Test saved", { exact: true })).toBeVisible();
+
+    const cards = page.getByTestId("question-card");
+    await expect(cards).toHaveCount(2);
+    const shortCard = cards.filter({ has: page.getByTestId("open-badge").filter({ hasText: "SHORT ANSWER" }) });
+    const essayCard = cards.filter({ has: page.getByTestId("open-badge").filter({ hasText: "ESSAY" }) });
+    await expect(shortCard.getByTestId("model-answer")).toBeVisible();
+    await expect(essayCard.getByRole("list", { name: "Rubric" }).getByRole("listitem")).toHaveCount(2);
+    // Points come from the rubric (2 + 1).
+    await expect(essayCard.getByTestId("question-points")).toHaveText("3 pts");
+
+    // Edit the essay's rubric: add a line; the question's points follow.
+    await essayCard.getByRole("button", { name: "Edit question" }).click();
+    await essayCard.getByRole("button", { name: "Add rubric line" }).click();
+    await essayCard.getByLabel("Rubric line 3", { exact: true }).fill("Uses an example");
+    await essayCard.getByLabel("Points for rubric line 3").fill("2");
+    await expect(essayCard.getByLabel("Points", { exact: true })).toHaveValue("5");
+    await essayCard.getByRole("button", { name: "Save changes" }).click();
+    await expect(essayCard.getByTestId("question-points")).toHaveText("5 pts");
+    // Saved: still there after reopening from the library.
+    await page.reload();
+    await page.getByRole("button", { name: "My Library" }).click();
+    await page.getByTestId("library-item").filter({ hasText: "Written Quiz" }).getByRole("button", { name: /Open Test/ }).click();
+    await expect(page.getByTestId("question-card").filter({ hasText: "Uses an example" })).toHaveCount(1);
+
+    // Take test: written answers aren't auto-scored; the model answer is shown afterwards.
+    await page.getByRole("tab", { name: "Take test" }).click();
+    await page.getByLabel("Your answer to question 1").fill("Cells make energy.");
+    await expect(page.getByTestId("model-answer")).toHaveCount(0);
+    page.once("dialog", (d) => d.accept());
+    await page.getByRole("button", { name: "Submit answers" }).click();
+    await expect(page.getByTestId("score-open")).toHaveText("2 written answers to compare with the model");
+    await expect(page.getByTestId("model-answer").first()).toBeVisible();
+
+    // Export: GIFT keeps them as essays.
+    await page.getByRole("tab", { name: "Edit & review" }).click();
+    await page.getByRole("button", { name: "Export", exact: true }).click();
+    await page.getByRole("dialog").getByRole("radio", { name: "Moodle (GIFT)" }).click();
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("dialog").getByRole("button", { name: "Export", exact: true }).click()]);
+    const gift = await readFile((await download.path())!, "utf8");
+    expect(gift).toContain("{####Model answer");
+
+    // Not assignable yet.
+    await page.keyboard.press("Escape");
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    await page.getByRole("dialog").getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByText("This test has written-answer questions", { exact: false }).first()).toBeVisible();
+  });
+
   test("courses: create, save into, move, archive and delete", async ({ page }) => {
     await signIn(page, E2E.teacher);
     await page.getByRole("button", { name: "My Library" }).click();

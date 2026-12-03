@@ -8,7 +8,7 @@ import { Badge } from "@/components/ui/badge";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { deleteQuestion, reorderQuestions, updateQuestion } from "@/app/actions/tests";
 import { toast } from "@/hooks/use-toast";
-import { formatPoints, orderOptions, totalPoints } from "@/lib/question-utils";
+import { formatPoints, isOpen, orderOptions, totalPoints } from "@/lib/question-utils";
 import { shuffle } from "@/lib/utils";
 import type { QuestionData } from "@/lib/types";
 import { QuestionCard, type ViewMode } from "./QuestionCard";
@@ -49,13 +49,15 @@ export function TestPreview({ questions, setQuestions, onReset, testId, testName
   }, [questions, attempt]);
 
   const score = useMemo(() => {
-    const right = questions.filter((q) => answers[q.id] === q.correctAnswer);
+    // Written answers (open questions) aren't scored here: the student compares them with the model answer.
+    const scored = questions.filter((q) => !isOpen(q));
+    const right = scored.filter((q) => answers[q.id] === q.correctAnswer);
     const correct = right.length;
-    const answered = questions.filter((q) => answers[q.id] !== undefined).length;
-    const total = questions.length;
+    const answered = scored.filter((q) => answers[q.id] !== undefined).length;
+    const total = scored.length;
     // The percentage is weighted by points, like a real grade.
     const earned = totalPoints(right);
-    const possible = totalPoints(questions);
+    const possible = totalPoints(scored);
     return {
       correct,
       answered,
@@ -64,6 +66,7 @@ export function TestPreview({ questions, setQuestions, onReset, testId, testName
       possible,
       incorrect: answered - correct,
       unanswered: total - answered,
+      open: questions.length - scored.length,
       percentage: possible === 0 ? 0 : Math.round((earned / possible) * 100),
     };
   }, [questions, answers]);
@@ -263,6 +266,11 @@ export function TestPreview({ questions, setQuestions, onReset, testId, testName
                 <Badge className="bg-emerald-100 text-emerald-700 border-emerald-200">{score.correct} Correct</Badge>
                 <Badge className="bg-rose-100 text-rose-700 border-rose-200">{score.incorrect} Incorrect</Badge>
                 {score.unanswered > 0 && <Badge className="bg-slate-100 text-slate-600 border-slate-200">{score.unanswered} Unanswered</Badge>}
+                {score.open > 0 && (
+                  <Badge className="bg-sky-50 text-sky-700 border-sky-200" data-testid="score-open">
+                    {score.open} written {score.open === 1 ? "answer" : "answers"} to compare with the model
+                  </Badge>
+                )}
               </div>
             </div>
             <Button onClick={() => startAttempt("student")} variant="outline" className="rounded-full h-12 px-6">

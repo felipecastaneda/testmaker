@@ -20,6 +20,8 @@ async function main() {
         documentChunk: DOCUMENT,
         numberOfQuestions: 2,
         model: model.id,
+        allowShortAnswer: false,
+        allowEssay: false,
         difficulty: 'mixed',
         allowMultipleChoice: true,
         allowTrueFalse: true,

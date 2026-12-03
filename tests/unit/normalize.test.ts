@@ -84,3 +84,31 @@ describe("normalizeGeneratedQuestions", () => {
     expect(without).not.toHaveProperty("tags");
   });
 });
+
+describe("open questions", () => {
+  it("keeps short answers and essays with a cleaned rubric, and no distractors", async () => {
+    const { normalizeGeneratedQuestions } = await import("@/ai/normalize");
+    const source = "Mitochondria produce ATP through cellular respiration in the cell.";
+    const out = normalizeGeneratedQuestions(
+      [
+        { type: "essay", question: "Explain respiration.", correctAnswer: "Mitochondria make ATP.", distractors: ["x"], rubric: [{ description: " Names ATP ", points: 2.3 }, { description: "", points: 3 }, { description: "Mentions mitochondria", points: 40 }] },
+        { type: "short_answer", question: "What makes ATP?", correctAnswer: "Mitochondria.", distractors: [] },
+      ],
+      { sourceText: source, count: 5, questionTypes: ["short_answer", "essay"], difficulty: "mixed" }
+    );
+    expect(out).toHaveLength(2);
+    expect(out[0]).toMatchObject({ type: "essay", distractors: [], rubric: [{ description: "Names ATP", points: 2.5 }, { description: "Mentions mitochondria", points: 10 }] });
+    expect(out[1]).toMatchObject({ type: "short_answer", distractors: [], rubric: [{ description: "Matches the model answer", points: 2 }] });
+  });
+
+  it("drops open questions when only choice types were asked for", async () => {
+    const { normalizeGeneratedQuestions } = await import("@/ai/normalize");
+    const out = normalizeGeneratedQuestions([{ type: "essay", question: "Q", correctAnswer: "A" }], {
+      sourceText: "",
+      count: 1,
+      questionTypes: ["multiple_choice"],
+      difficulty: "mixed",
+    });
+    expect(out).toEqual([]);
+  });
+});

@@ -27,7 +27,25 @@ export function fakeGenerate(
     const i = offset + j;
     const sentence = sentences[i % Math.max(1, sentences.length)] ?? chunk.slice(0, 80);
     const type = types[i % types.length];
-    if (type === "true_false") {
+    if (type === "short_answer" || type === "essay") {
+      out.push({
+        type,
+        question: `${type === "essay" ? "Explain" : "In one sentence, describe"} (#${i + 1}): ${sentence.slice(0, 60)}`,
+        correctAnswer: sentence,
+        distractors: [],
+        explanation: `A full answer restates the material.${note}`,
+        sourceQuote: sentence,
+        difficulty: "medium",
+        tags: ["Cell Biology"],
+        rubric:
+          type === "essay"
+            ? [
+                { description: "States the main idea", points: 2 },
+                { description: "Gives a supporting detail", points: 1 },
+              ]
+            : [{ description: "Matches the model answer", points: 2 }],
+      });
+    } else if (type === "true_false") {
       out.push({
         type,
         question: `True or false (#${i + 1}): ${sentence}`,

@@ -1,13 +1,23 @@
 import type { AssignmentMode } from "./practice";
 import type { StudentIdentity, StudentSso } from "./student-identity";
-export type QuestionType = "multiple_choice" | "true_false";
+/** Choice questions are graded automatically; open ones (written answers) by the professor, with a rubric. */
+export type QuestionType = "multiple_choice" | "true_false" | "short_answer" | "essay";
+
+/** One rubric line, e.g. "Names both reactants", 2 pts. */
+export interface RubricCriterion {
+  id: string;
+  description: string;
+  points: number;
+}
 export type Difficulty = "easy" | "medium" | "hard";
 export type DifficultySetting = Difficulty | "mixed";
 
 export interface QuestionData {
   id: string;
   question: string;
+  /** Choice questions: the correct option. Open questions: the model answer (what full marks looks like). */
   correctAnswer: string;
+  /** Choice questions: the wrong options. Open questions: empty. */
   distractors: string[];
   /** Missing on tests created before question types existed; treated as multiple choice. */
   type?: QuestionType;
@@ -22,6 +32,8 @@ export interface QuestionData {
   points?: number;
   /** Lower-case topic tags, e.g. ["photosynthesis", "cell structure"]. */
   tags?: string[];
+  /** Open questions: how answers are scored. Its points add up to the question's points. */
+  rubric?: RubricCriterion[];
 }
 
 export type SaveMode = "new_version" | "append" | "recreate";

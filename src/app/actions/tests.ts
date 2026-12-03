@@ -13,26 +13,43 @@ import type {
 import { UserFacingError, withUser } from '@/server/action-result';
 import { serverConfig } from '@/server/config';
 import * as repo from '@/server/tests-repo';
-import { MAX_POINTS, normalizeTags } from '@/lib/question-utils';
+import { isOpen, MAX_POINTS, MAX_RUBRIC_CRITERIA, normalizeTags, withRubricPoints } from '@/lib/question-utils';
 import { ensureUserWorkspace, listViewableCourseIds } from '@/server/workspace';
 
 const MAX_QUESTIONS_PER_SAVE = 500;
 
-const QuestionSchema = z.object({
-  id: z.string().min(1).max(200),
-  question: z.string().trim().min(1).max(5_000),
-  correctAnswer: z.string().trim().min(1).max(2_000),
-  distractors: z.array(z.string().trim().min(1).max(2_000)).min(1).max(6),
-  type: z.enum(['multiple_choice', 'true_false']).optional(),
-  difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
-  explanation: z.string().max(5_000).optional(),
-  sourceQuote: z.string().max(5_000).optional(),
-  imageUrl: z.string().url().max(2_000).optional(),
-  sourceModel: z.string().max(100).optional(),
-  points: z.number().min(0).max(MAX_POINTS).multipleOf(0.5, 'Points must be whole or half numbers.').optional(),
-  // Cleaned the same way the editor and the AI output are.
-  tags: z.array(z.string().max(200)).max(50).transform((t) => normalizeTags(t)).optional(),
-});
+const Rubric = z
+  .array(
+    z.object({
+      id: z.string().min(1).max(100),
+      description: z.string().trim().min(1, 'Each rubric line needs a description.').max(500),
+      points: z.number().min(0).max(MAX_POINTS).multipleOf(0.5, 'Rubric points must be whole or half numbers.'),
+    })
+  )
+  .min(1)
+  .max(MAX_RUBRIC_CRITERIA);
+
+const QuestionSchema = z
+  .object({
+    id: z.string().min(1).max(200),
+    question: z.string().trim().min(1).max(5_000),
+    // Open questions: the model answer (essays can be long).
+    correctAnswer: z.string().trim().min(1).max(10_000),
+    distractors: z.array(z.string().trim().min(1).max(2_000)).max(6),
+    type: z.enum(['multiple_choice', 'true_false', 'short_answer', 'essay']).optional(),
+    rubric: Rubric.optional(),
+    difficulty: z.enum(['easy', 'medium', 'hard']).optional(),
+    explanation: z.string().max(5_000).optional(),
+    sourceQuote: z.string().max(5_000).optional(),
+    imageUrl: z.string().url().max(2_000).optional(),
+    sourceModel: z.string().max(100).optional(),
+    points: z.number().min(0).max(MAX_POINTS).multipleOf(0.5, 'Points must be whole or half numbers.').optional(),
+    // Cleaned the same way the editor and the AI output are.
+    tags: z.array(z.string().max(200)).max(50).transform((t) => normalizeTags(t)).optional(),
+  })
+  .refine((q) => isOpen(q) || q.distractors.length >= 1, { message: "Choice questions need at least one wrong option.", path: ["distractors"] })
+  .refine((q) => isOpen(q) || q.correctAnswer.length <= 2_000, { message: "Answers are limited to 2000 characters.", path: ["correctAnswer"] })
+  .transform((q) => withRubricPoints(isOpen(q) ? { ...q, distractors: [] } : { ...q, rubric: undefined }));
 
 function parseQuestions(questions: unknown, max = MAX_QUESTIONS_PER_SAVE): QuestionData[] {
   const parsed = z.array(QuestionSchema).max(max).safeParse(questions);

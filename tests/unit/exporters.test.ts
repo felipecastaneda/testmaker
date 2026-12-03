@@ -101,3 +101,42 @@ describe("Moodle formats", () => {
     expect(blocks[1]).toBe("The sky is blue.\nA. True\nB. False\nANSWER: A");
   });
 });
+
+describe("open questions in exports", () => {
+  const essay = {
+    id: "e1",
+    type: "essay" as const,
+    question: "Explain respiration.",
+    correctAnswer: "Mitochondria make ATP from glucose.",
+    distractors: [],
+    points: 3,
+    rubric: [
+      { id: "r1", description: "Names ATP", points: 2 },
+      { id: "r2", description: "Mentions mitochondria", points: 1 },
+    ],
+  };
+  const mc = { id: "m1", question: "Powerhouse?", correctAnswer: "Mitochondria", distractors: ["Nucleus", "Ribosome"] };
+
+  it("leaves writing space and puts the model answer and rubric in the key", async () => {
+    const { buildVariants, toPlainText, toPrintableHtml, buildDocxDocumentXml } = await import("@/lib/exporters");
+    const variants = buildVariants([essay, mc], 1);
+    expect(variants[0].questions[0].options).toEqual([]);
+    const text = toPlainText("T", variants);
+    expect(text).toContain("Q1 (3 pts, Essay): Explain respiration.");
+    expect(text).toContain("Model answer: Mitochondria make ATP from glucose.");
+    expect(text).toContain("Rubric: Names ATP (2 pts); Mentions mitochondria (1 pt)");
+    const html = toPrintableHtml("T", variants);
+    expect(html.match(/class="line"/g)).toHaveLength(10);
+    expect(html).toContain("<em>Essay</em>");
+    expect(buildDocxDocumentXml("T", variants)).toContain("Rubric: Names ATP (2 pts)");
+  });
+
+  it("exports essays to GIFT and skips them in Aiken", async () => {
+    const { toAiken, toGift } = await import("@/lib/exporters");
+    const gift = toGift("T", [essay, mc]);
+    expect(gift).toContain(String.raw`::Q1::Explain respiration. {####Model answer\: Mitochondria make ATP from glucose. Rubric\: Names ATP (2 pts); Mentions mitochondria (1 pt)}`);
+    const aiken = toAiken([essay, mc]);
+    expect(aiken).not.toContain("Explain respiration");
+    expect(aiken).toContain("Powerhouse?");
+  });
+});

@@ -1,5 +1,5 @@
 import { createZip } from "./zip-writer";
-import { formatPoints, optionLetter, orderOptions, pointsOf, totalPoints } from "./question-utils";
+import { formatPoints, isOpen, optionLetter, orderOptions, pointsOf, totalPoints } from "./question-utils";
 import { seededShuffle } from "./utils";
 import type { QuestionData } from "./types";
 
@@ -52,12 +52,18 @@ export function toPlainText(title: string, variants: TestVariant[]): string {
       const heading = variantTitle(title, variant, variants.length);
       const body = variant.questions
         .map(({ question, options, correctIndex }, i) =>
-          [
-            `Q${i + 1} (${formatPoints(pointsOf(question))}): ${question.question}`,
-            ...options.map((opt, idx) => `   ${optionLetter(idx)}) ${opt}`),
-            `Answer: ${optionLetter(correctIndex)}) ${question.correctAnswer}`,
-            ...(question.explanation ? [`Why: ${question.explanation}`] : []),
-          ].join("\n")
+          isOpen(question)
+            ? [
+                `Q${i + 1} (${formatPoints(pointsOf(question))}, ${openLabel(question)}): ${question.question}`,
+                `Model answer: ${question.correctAnswer}`,
+                ...(question.rubric?.length ? [`Rubric: ${rubricText(question)}`] : []),
+              ].join("\n")
+            : [
+                `Q${i + 1} (${formatPoints(pointsOf(question))}): ${question.question}`,
+                ...options.map((opt, idx) => `   ${optionLetter(idx)}) ${opt}`),
+                `Answer: ${optionLetter(correctIndex)}) ${question.correctAnswer}`,
+                ...(question.explanation ? [`Why: ${question.explanation}`] : []),
+              ].join("\n")
         )
         .join("\n\n");
       return `${heading}\n${"=".repeat(heading.length)}\n${summary(variant)}\n\n${body}\n`;
@@ -86,14 +92,16 @@ export function toPrintableHtml(title: string, variants: TestVariant[]): string 
         .map(
           ({ question, options }, i) => `<section class="q">
             <p class="stem"><strong>${i + 1}.</strong> ${escapeHtml(question.question)} <span class="pts">(${formatPoints(pointsOf(question))})</span></p>
-            <ol type="A">${options.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ol>
+            ${isOpen(question) ? writingLinesHtml(question) : `<ol type="A">${options.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ol>`}
           </section>`
         )
         .join("");
       const keyHtml = variant.questions
         .map(
           ({ question, correctIndex }, i) =>
-            `<li>${i + 1}. <strong>${optionLetter(correctIndex)}</strong> — ${escapeHtml(question.correctAnswer)}</li>`
+            isOpen(question)
+              ? `<li class="open">${i + 1}. <em>${openLabel(question)}</em> — ${escapeHtml(question.correctAnswer)}${question.rubric?.length ? `<br><small>Rubric: ${escapeHtml(rubricText(question))}</small>` : ""}</li>`
+              : `<li>${i + 1}. <strong>${optionLetter(correctIndex)}</strong> — ${escapeHtml(question.correctAnswer)}</li>`
         )
         .join("");
       return `<div class="${vIdx > 0 ? "page" : ""}">
@@ -117,6 +125,9 @@ export function toPrintableHtml(title: string, variants: TestVariant[]): string 
       li { margin: 2px 0; }
       .page { break-before: page; }
       .key ul { list-style: none; padding: 0; columns: 2; }
+      .key li.open { column-span: all; margin: 6px 0; }
+      .lines { margin: 4px 0 0 28px; }
+      .line { border-bottom: 1px solid #94a3b8; height: 26px; }
     </style></head><body>${sections}
     <script>window.onload = () => { window.print(); };</script>
     </body></html>`;
@@ -154,12 +165,23 @@ export function buildDocxDocumentXml(title: string, variants: TestVariant[]): st
     body.push(paragraph(`${summary(variant)}    Name: ____________________    Date: __________    Score: ______`, { spaceAfter: 360 }));
     variant.questions.forEach(({ question, options }, i) => {
       body.push(paragraph(`${i + 1}. ${question.question} (${formatPoints(pointsOf(question))})`, { bold: true, spaceAfter: 60 }));
-      options.forEach((opt, idx) => body.push(paragraph(`${optionLetter(idx)}) ${opt}`, { indent: 360, spaceAfter: 20 })));
+      if (isOpen(question)) {
+        for (let l = 0; l < writingLineCount(question); l++) body.push(paragraph("_".repeat(80), { indent: 360, spaceAfter: 120 }));
+      } else {
+        options.forEach((opt, idx) => body.push(paragraph(`${optionLetter(idx)}) ${opt}`, { indent: 360, spaceAfter: 20 })));
+      }
       body.push(paragraph("", { spaceAfter: 120 }));
     });
     body.push(paragraph(`Answer Key — ${heading}`, { bold: true, size: 28, pageBreakBefore: true, spaceAfter: 200 }));
     variant.questions.forEach(({ question, correctIndex }, i) => {
-      body.push(paragraph(`${i + 1}. ${optionLetter(correctIndex)} — ${question.correctAnswer}`, { spaceAfter: 40 }));
+      body.push(
+        paragraph(
+          isOpen(question)
+            ? `${i + 1}. (${openLabel(question)}) ${question.correctAnswer}${question.rubric?.length ? `  Rubric: ${rubricText(question)}` : ""}`
+            : `${i + 1}. ${optionLetter(correctIndex)} — ${question.correctAnswer}`,
+          { spaceAfter: 40 }
+        )
+      );
     });
   });
 
@@ -206,6 +228,11 @@ export function toGift(title: string, questions: QuestionData[]): string {
     questions
       .map((q, i) => {
         const name = `::Q${i + 1}::`;
+        if (isOpen(q)) {
+          // Moodle "essay": graded by hand; the model answer and rubric go in the general feedback.
+          const notes = [`Model answer: ${q.correctAnswer}`, ...(q.rubric?.length ? [`Rubric: ${rubricText(q)}`] : [])].join(" ");
+          return `${name}${escapeGift(q.question)} {####${escapeGift(notes)}}`;
+        }
         const feedback = q.explanation ? ` ####${escapeGift(q.explanation)}` : "";
         if (q.type === "true_false") {
           return `${name}${escapeGift(q.question)} {${q.correctAnswer === "True" ? "TRUE" : "FALSE"}${feedback}}`;
@@ -218,11 +245,15 @@ export function toGift(title: string, questions: QuestionData[]): string {
   );
 }
 
-/** Aiken import format (Moodle). Single-line text, at most 26 options, one answer letter. */
+/**
+ * Aiken import format (Moodle). Single-line text, at most 26 options, one answer letter.
+ * Aiken only knows multiple choice, so written-answer questions are left out (use GIFT for those).
+ */
 export function toAiken(questions: QuestionData[]): string {
   const oneLine = (s: string) => s.replace(/\s+/g, " ").trim();
   return (
     questions
+      .filter((q) => !isOpen(q))
       .map((q) => {
         const options = orderOptions(q, "aiken");
         const correct = options.indexOf(q.correctAnswer);
@@ -253,4 +284,20 @@ export function downloadBlob(blob: Blob, fileName: string) {
   a.click();
   document.body.removeChild(a);
   setTimeout(() => URL.revokeObjectURL(url), 1_000);
+}
+
+// ---------------------------------------------------------------------------
+// Open questions in exports
+// ---------------------------------------------------------------------------
+
+export const openLabel = (q: Pick<QuestionData, "type">) => (q.type === "essay" ? "Essay" : "Short answer");
+
+/** "Names ATP (2 pts); Mentions mitochondria (1 pt)". */
+export const rubricText = (q: Pick<QuestionData, "rubric">) => (q.rubric ?? []).map((c) => `${c.description} (${formatPoints(c.points)})`).join("; ");
+
+/** Lines left for writing on paper. */
+export const writingLineCount = (q: Pick<QuestionData, "type">) => (q.type === "essay" ? 10 : 3);
+
+function writingLinesHtml(q: Pick<QuestionData, "type">): string {
+  return `<div class="lines">${'<div class="line"></div>'.repeat(writingLineCount(q))}</div>`;
 }

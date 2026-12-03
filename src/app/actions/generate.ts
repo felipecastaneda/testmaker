@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { AVAILABLE_MODELS, getModelOption } from '@/ai/models';
 import { normalizeGeneratedQuestions, type RawGeneratedQuestion } from '@/ai/normalize';
 import { MAX_CHUNK_CHARS, MAX_QUESTIONS_PER_BATCH } from '@/lib/generation';
+import { withRubricPoints } from '@/lib/question-utils';
 import type { ActionResult, QuestionData } from '@/lib/types';
 import { UserFacingError, withUser } from '@/server/action-result';
 import { serverConfig } from '@/server/config';
@@ -22,7 +23,7 @@ const BatchSchema = z.object({
   count: z.number().int().min(1).max(MAX_QUESTIONS_PER_BATCH),
   model: z.enum(modelIds),
   difficulty: z.enum(['easy', 'medium', 'hard', 'mixed']),
-  questionTypes: z.array(z.enum(['multiple_choice', 'true_false'])).min(1).max(2),
+  questionTypes: z.array(z.enum(['multiple_choice', 'true_false', 'short_answer', 'essay'])).min(1).max(4),
   instructions: z.string().max(2_000).optional().default(''),
   /** The course the test is for; its settings apply. Defaults to the user's "My tests". */
   courseId: z.string().min(1).max(200).optional(),
@@ -102,6 +103,8 @@ export async function generateQuestionBatch(
           difficulty: req.difficulty,
           allowMultipleChoice: req.questionTypes.includes('multiple_choice'),
           allowTrueFalse: req.questionTypes.includes('true_false'),
+          allowShortAnswer: req.questionTypes.includes('short_answer'),
+          allowEssay: req.questionTypes.includes('essay'),
           specialInstructions: instructions || undefined,
         });
         raw = output.questions;
@@ -124,6 +127,15 @@ export async function generateQuestionBatch(
       await releaseDailyQuota(user.uid, req.count - questions.length);
     }
 
-    return questions.map((q) => ({ ...q, id: randomUUID(), sourceModel: req.model, points: settings.defaultPoints }));
+    // Open questions are worth what their rubric adds up to; choice questions get the course default.
+    return questions.map(({ rubric, ...q }) =>
+      withRubricPoints<QuestionData>({
+        ...q,
+        id: randomUUID(),
+        sourceModel: req.model,
+        points: settings.defaultPoints,
+        ...(rubric ? { rubric: rubric.map((c) => ({ ...c, id: randomUUID() })) } : {}),
+      })
+    );
   });
 }
