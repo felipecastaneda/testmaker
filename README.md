@@ -39,7 +39,9 @@ Credentials: run `gcloud auth application-default login` once.
 
 ## Access control
 
-- Users sign in with email and password and must **verify their email**.
+- Users sign in with email and password (and must **verify their email**), or with **Continue
+  with Google** (already verified). Both lead to the same account for the same email (Firebase
+  links them), and the same access rules apply.
 - A verified user gets in if **any** of these is true; everyone else sees "No access":
   - their email is in `ALLOWED_EMAILS`
   - their email is in `_meta/platform.allowedEmails` in Firestore, or `_meta/platform.signupMode` is `"open"`

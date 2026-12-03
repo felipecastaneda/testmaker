@@ -1425,4 +1425,32 @@ test.describe.serial("TestMaker", () => {
     await page.reload();
     await expect(page.getByRole("button", { name: "Create New Test" })).toBeVisible();
   });
+
+  test("professors can continue with Google: same access rules, same account", async ({ browser }) => {
+    const googleSignIn = async (page: Page, email: string, name: string) => {
+      const [popup] = await Promise.all([page.waitForEvent("popup"), page.getByRole("button", { name: "Continue with Google" }).click()]);
+      await popup.waitForLoadState();
+      await popup.getByRole("button", { name: /Add new account/i }).click();
+      await popup.getByLabel("Email").fill(email);
+      await popup.getByLabel("Display name").fill(name);
+      await popup.getByRole("button", { name: /Sign in with Google/i }).click();
+    };
+
+    // Someone who wasn't invited gets no access, as with a password.
+    const stranger = await otherPerson(browser);
+    await stranger.goto("/");
+    await googleSignIn(stranger, "stranger@example.com", "Stranger");
+    await expect(stranger.getByRole("heading", { name: "No access" })).toBeVisible();
+    await stranger.context().close();
+
+    // The teacher (who has a password account) lands in the same workspace with their tests.
+    const teacher = await otherPerson(browser);
+    await teacher.goto("/");
+    await googleSignIn(teacher, E2E.teacher, "Teacher");
+    await teacher.getByRole("button", { name: "My Library" }).click();
+    // Same account: its organizations and the last one it used (E2E College) come back.
+    await expect(teacher.getByLabel("Active organization").locator("option")).toHaveText(["Teacher Workspace", "E2E College"]);
+    await expect(teacher.getByTestId("library-item").filter({ hasText: "SSO Quiz" })).toBeVisible();
+    await teacher.context().close();
+  });
 });
