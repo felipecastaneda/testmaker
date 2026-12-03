@@ -46,6 +46,8 @@ const DIFFICULTIES: { id: DifficultySetting; label: string }[] = [
 const QUESTION_TYPES: { id: QuestionType; label: string }[] = [
   { id: "multiple_choice", label: "Multiple choice" },
   { id: "true_false", label: "True / False" },
+  { id: "short_answer", label: "Short answer" },
+  { id: "essay", label: "Essay" },
 ];
 
 const SAVE_MODES: { id: SaveMode; label: string; help: string; activeClass: string }[] = [
@@ -337,7 +339,7 @@ export function FileUploader({ onContentReady, selectedModels }: FileUploaderPro
           </div>
           <div className="space-y-2">
             <span className="text-sm font-bold text-slate-800">Question types</span>
-            <div role="group" aria-label="Question types" className="flex p-1 bg-white border border-slate-200 rounded-xl gap-1">
+            <div role="group" aria-label="Question types" className="grid grid-cols-2 p-1 bg-white border border-slate-200 rounded-xl gap-1">
               {QUESTION_TYPES.map((t) => (
                 <button
                   key={t.id}

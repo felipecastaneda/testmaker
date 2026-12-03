@@ -1,4 +1,4 @@
-import { normalizeTags } from "@/lib/question-utils";
+import { MAX_RUBRIC_CRITERIA, normalizeTags } from "@/lib/question-utils";
 import type { Difficulty, DifficultySetting, QuestionType } from "@/lib/types";
 
 export interface RawGeneratedQuestion {
@@ -10,6 +10,7 @@ export interface RawGeneratedQuestion {
   sourceQuote?: string;
   difficulty?: string;
   tags?: string[];
+  rubric?: { description?: string; points?: number }[];
 }
 
 export interface NormalizedQuestion {
@@ -21,6 +22,8 @@ export interface NormalizedQuestion {
   sourceQuote?: string;
   difficulty?: Difficulty;
   tags?: string[];
+  /** Open questions; ids are added when the question is saved. */
+  rubric?: { description: string; points: number }[];
 }
 
 /** The AI suggests at most this many tags per question. */
@@ -57,11 +60,16 @@ export function normalizeGeneratedQuestions(
     let correctAnswer = item.correctAnswer?.trim();
     if (!question || !correctAnswer) continue;
 
-    const type: QuestionType = item.type === "true_false" ? "true_false" : "multiple_choice";
+    const type: QuestionType =
+      item.type === "true_false" || item.type === "short_answer" || item.type === "essay" ? item.type : "multiple_choice";
     if (!questionTypes.includes(type)) continue;
 
     let distractors: string[];
-    if (type === "true_false") {
+    let rubric: NormalizedQuestion["rubric"];
+    if (type === "short_answer" || type === "essay") {
+      distractors = [];
+      rubric = normalizeRubric(item.rubric, type);
+    } else if (type === "true_false") {
       const tf = correctAnswer.toLowerCase();
       if (tf !== "true" && tf !== "false") continue;
       correctAnswer = tf === "true" ? "True" : "False";
@@ -94,6 +102,7 @@ export function normalizeGeneratedQuestions(
       explanation: item.explanation?.trim() || undefined,
       sourceQuote: verifiedQuote,
       difficulty: difficulty === "mixed" ? itemDifficulty : difficulty,
+      ...(rubric ? { rubric } : {}),
       ...(() => {
         const tags = normalizeTags(item.tags, MAX_AI_TAGS);
         return tags.length ? { tags } : {};
@@ -102,4 +111,19 @@ export function normalizeGeneratedQuestions(
     if (result.length >= count) break;
   }
   return result;
+}
+
+/**
+ * Keep rubric lines with a description and sensible points (0.5–10, whole or half). If the model
+ * sent none, the question gets a single "matches the model answer" line.
+ */
+function normalizeRubric(raw: RawGeneratedQuestion["rubric"], type: "short_answer" | "essay"): { description: string; points: number }[] {
+  const clean = (raw ?? [])
+    .map((c) => ({
+      description: (c?.description ?? "").replace(/\s+/g, " ").trim().slice(0, 500),
+      points: Math.round(Math.min(10, Math.max(0.5, Number(c?.points) || 1)) * 2) / 2,
+    }))
+    .filter((c) => c.description)
+    .slice(0, MAX_RUBRIC_CRITERIA);
+  return clean.length ? clean : [{ description: "Matches the model answer", points: type === "essay" ? 4 : 2 }];
 }

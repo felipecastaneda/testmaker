@@ -12,7 +12,7 @@ import { availabilityOf, DEFAULT_MAX_STUDENTS, makeJoinCode, validateAssignmentO
 import { paperProblem } from "@/lib/paper";
 import { modeOf } from "@/lib/practice";
 import { identityOf, type StudentIdentity } from "@/lib/student-identity";
-import { totalPoints } from "@/lib/question-utils";
+import { isOpen, totalPoints } from "@/lib/question-utils";
 import type { AssignmentOptions, AssignmentStatus, AssignmentSummary, PaperOptions, QuestionData } from "@/lib/types";
 
 /*
@@ -135,6 +135,10 @@ export async function createAssignment(
   const test = await loadTest(user, testId);
   const { orgId } = await requireCourseAccess(user, test.courseId, "edit", "Test not found.");
   if (test.questions.length === 0) throw new UserFacingError("This test has no questions yet.");
+  // Grading written answers arrives in step 5, part 3; until then they can't be given as exams.
+  if (test.questions.some((q) => isOpen(q))) {
+    throw new UserFacingError("This test has written-answer questions (short answer or essay). Exams with them are coming soon; for now use Take test, or remove them to assign it.");
+  }
   const modes = await getDeliveryModes(orgId, test.courseId);
   if (paper && modes === "online") throw new UserFacingError("Paper exams are turned off for this course (Settings).");
   if (!paper && modes === "paper") throw new UserFacingError("Online exams are turned off for this course (Settings).");

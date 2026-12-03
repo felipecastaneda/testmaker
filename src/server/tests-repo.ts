@@ -57,6 +57,7 @@ function toStored(q: QuestionData, position: number): StoredQuestion {
     sourceModel: q.sourceModel,
     points: q.points,
     tags: q.tags?.length ? q.tags : undefined,
+    rubric: q.rubric?.length ? q.rubric : undefined,
     position,
   };
 }

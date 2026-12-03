@@ -8,7 +8,19 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { getModelOption } from "@/ai/models";
-import { formatPoints, isTrueFalse, MAX_POINTS, normalizeTags, optionLetter, pointsOf } from "@/lib/question-utils";
+import {
+  formatPoints,
+  isOpen,
+  isTrueFalse,
+  MAX_POINTS,
+  MAX_RUBRIC_CRITERIA,
+  normalizeTags,
+  OPEN_MAX_LENGTH,
+  optionLetter,
+  pointsOf,
+  rubricTotal,
+  withRubricPoints,
+} from "@/lib/question-utils";
 import type { QuestionData } from "@/lib/types";
 
 export type ViewMode = "author" | "student";
@@ -35,12 +47,24 @@ const DIFFICULTY_BADGE: Record<string, string> = {
 };
 
 function validate(draft: QuestionData): string | null {
-  if (!draft.question.trim() || !draft.correctAnswer.trim()) return "A question and a correct answer are required.";
+  if (!draft.question.trim() || !draft.correctAnswer.trim()) {
+    return isOpen(draft) ? "A question and a model answer are required." : "A question and a correct answer are required.";
+  }
   const points = pointsOf(draft);
   if (draft.points !== undefined && (!Number.isFinite(draft.points) || draft.points < 0 || draft.points > MAX_POINTS)) {
     return `Points must be between 0 and ${MAX_POINTS}.`;
   }
   if (Math.round(points * 2) !== points * 2) return "Points must be whole or half numbers (e.g. 1 or 1.5).";
+  if (isOpen(draft)) {
+    const rubric = draft.rubric ?? [];
+    if (!rubric.length) return "Add at least one rubric line.";
+    if (rubric.some((c) => !c.description.trim())) return "Each rubric line needs a description.";
+    if (rubric.some((c) => !Number.isFinite(c.points) || c.points < 0 || Math.round(c.points * 2) !== c.points * 2)) {
+      return "Rubric points must be whole or half numbers.";
+    }
+    if (rubricTotal(rubric) <= 0) return "The rubric must be worth at least 0.5 points.";
+    return null;
+  }
   if (isTrueFalse(draft)) return null;
   const distractors = draft.distractors.map((d) => d.trim()).filter(Boolean);
   if (distractors.length === 0) return "Each question needs at least one wrong option.";
@@ -58,9 +82,10 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
   const isEditing = draft !== null && mode === "author";
   const model = getModelOption(q.sourceModel);
   const tf = isTrueFalse(q);
+  const open = isOpen(q);
 
   const startEditing = () => {
-    setDraft({ ...q, distractors: [...q.distractors], points: pointsOf(q) });
+    setDraft({ ...q, distractors: [...q.distractors], points: pointsOf(q), ...(q.rubric ? { rubric: q.rubric.map((c) => ({ ...c })) } : {}) });
     setTagsText((q.tags ?? []).join(", "));
     setError(null);
   };
@@ -71,11 +96,14 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
       ...draft,
       question: draft.question.trim(),
       correctAnswer: draft.correctAnswer.trim(),
-      distractors: tf
+      distractors: open
+        ? []
+        : tf
         ? [draft.correctAnswer === "True" ? "False" : "True"]
         : draft.distractors.map((d) => d.trim()).filter(Boolean),
       explanation: draft.explanation?.trim() || undefined,
       tags: normalizeTags(tagsText),
+      ...(open ? { rubric: (draft.rubric ?? []).map((c) => ({ ...c, description: c.description.trim() })) } : {}),
     };
     if (!cleaned.tags?.length) delete cleaned.tags;
     const problem = validate(cleaned);
@@ -84,7 +112,7 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
       return;
     }
     setSaving(true);
-    const saveError = await onSave(cleaned);
+    const saveError = await onSave(withRubricPoints(cleaned));
     setSaving(false);
     if (saveError) setError(saveError);
     else setDraft(null);
@@ -107,6 +135,11 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
               {mode === "author" && (
                 <>
                   {tf && <Badge variant="outline" className="text-[10px] bg-white">TRUE / FALSE</Badge>}
+                  {open && (
+                    <Badge variant="outline" className="text-[10px] bg-white" data-testid="open-badge">
+                      {q.type === "essay" ? "ESSAY" : "SHORT ANSWER"}
+                    </Badge>
+                  )}
                   {q.difficulty && (
                     <Badge className={`text-[10px] uppercase ${DIFFICULTY_BADGE[q.difficulty] ?? ""}`}>{q.difficulty}</Badge>
                   )}
@@ -183,6 +216,9 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
       <CardContent className="pt-6 space-y-6">
         {isEditing ? (
           <div className="space-y-4">
+            {open ? (
+              <OpenEditor draft={draft} onChange={setDraft} />
+            ) : (
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="space-y-3">
                 <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Correct Answer</p>
@@ -242,6 +278,7 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
                 </div>
               )}
             </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-[120px_1fr]">
               <div className="space-y-2">
                 <label htmlFor={`points-${q.id}`} className="block text-xs font-bold uppercase tracking-wider text-muted-foreground">
@@ -253,7 +290,9 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
                   min={0}
                   max={MAX_POINTS}
                   step={0.5}
-                  value={Number.isFinite(draft.points) ? draft.points : ""}
+                  value={open ? rubricTotal(draft.rubric) : Number.isFinite(draft.points) ? draft.points : ""}
+                  disabled={open}
+                  title={open ? "The rubric's points add up to the question's points." : undefined}
                   onChange={(e) => setDraft({ ...draft, points: e.target.value === "" ? Number.NaN : Number(e.target.value) })}
                   className="bg-white"
                 />
@@ -283,6 +322,8 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
             </div>
             {error && <p className="text-sm text-rose-600" role="alert">{error}</p>}
           </div>
+        ) : open ? (
+          <OpenView q={q} mode={mode} answer={selected ?? ""} submitted={submitted} onAnswer={onSelect} index={index} />
         ) : (
           <div className="grid gap-3" role={mode === "student" ? "radiogroup" : undefined} aria-label={`Answers for question ${index + 1}`}>
             {options.map((option, oIdx) => {
@@ -332,7 +373,7 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
           </div>
         )}
 
-        {mode === "student" && submitted && !selected && (
+        {mode === "student" && submitted && !selected && !open && (
           <p className="text-sm text-slate-500 italic">Not answered.</p>
         )}
 
@@ -354,5 +395,127 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
         )}
       </CardContent>
     </Card>
+  );
+}
+
+/** Editing an open question: model answer and rubric (its points are the question's points). */
+function OpenEditor({ draft, onChange }: { draft: QuestionData; onChange: (q: QuestionData) => void }) {
+  const rubric = draft.rubric ?? [];
+  const setRubric = (next: NonNullable<QuestionData["rubric"]>) => onChange({ ...draft, rubric: next });
+  return (
+    <div className="space-y-4">
+      <div className="space-y-2">
+        <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Model answer</p>
+        <Textarea
+          aria-label="Model answer"
+          value={draft.correctAnswer}
+          onChange={(e) => onChange({ ...draft, correctAnswer: e.target.value })}
+          placeholder="What a full-marks answer says"
+          className="bg-white text-sm min-h-[80px]"
+        />
+      </div>
+      <div className="space-y-2">
+        <p className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Rubric</p>
+        {rubric.map((c, i) => (
+          <div key={c.id} className="flex items-center gap-2">
+            <Input
+              aria-label={`Rubric line ${i + 1}`}
+              value={c.description}
+              placeholder="e.g. Names both reactants"
+              onChange={(e) => setRubric(rubric.map((x) => (x.id === c.id ? { ...x, description: e.target.value } : x)))}
+              className="bg-white text-sm"
+            />
+            <Input
+              aria-label={`Points for rubric line ${i + 1}`}
+              type="number"
+              min={0}
+              max={MAX_POINTS}
+              step={0.5}
+              value={Number.isFinite(c.points) ? c.points : ""}
+              onChange={(e) =>
+                setRubric(rubric.map((x) => (x.id === c.id ? { ...x, points: e.target.value === "" ? Number.NaN : Number(e.target.value) } : x)))
+              }
+              className="bg-white text-sm w-20"
+            />
+            <Button
+              variant="ghost"
+              size="icon"
+              aria-label={`Remove rubric line ${i + 1}`}
+              className="h-8 w-8 shrink-0 text-slate-400 hover:text-rose-500"
+              onClick={() => setRubric(rubric.filter((x) => x.id !== c.id))}
+            >
+              <X className="h-3 w-3" />
+            </Button>
+          </div>
+        ))}
+        {rubric.length < MAX_RUBRIC_CRITERIA && (
+          <Button
+            variant="ghost"
+            size="sm"
+            className="text-xs text-primary"
+            onClick={() => setRubric([...rubric, { id: crypto.randomUUID(), description: "", points: 1 }])}
+          >
+            <Plus className="h-3 w-3 mr-1" /> Add rubric line
+          </Button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** An open question outside editing: the answer box (taking the test) and the model answer and rubric. */
+function OpenView({
+  q,
+  mode,
+  answer,
+  submitted,
+  onAnswer,
+  index,
+}: {
+  q: QuestionData;
+  mode: ViewMode;
+  answer: string;
+  submitted: boolean;
+  onAnswer: (text: string) => void;
+  index: number;
+}) {
+  const max = q.type === "essay" ? OPEN_MAX_LENGTH.essay : OPEN_MAX_LENGTH.short_answer;
+  const showKey = mode === "author" || submitted;
+  return (
+    <div className="space-y-4">
+      {mode === "student" && (
+        <div className="space-y-1">
+          <Textarea
+            aria-label={`Your answer to question ${index + 1}`}
+            value={answer}
+            maxLength={max}
+            disabled={submitted}
+            onChange={(e) => onAnswer(e.target.value)}
+            placeholder={q.type === "essay" ? "Write your answer…" : "Answer in a sentence or two…"}
+            className={`bg-white text-sm ${q.type === "essay" ? "min-h-[160px]" : "min-h-[70px]"}`}
+          />
+          <p className="text-[11px] text-muted-foreground text-right">
+            {answer.length} / {max}
+          </p>
+        </div>
+      )}
+      {showKey && (
+        <div className="space-y-3 rounded-xl border border-emerald-100 bg-emerald-50/50 p-4 text-sm" data-testid="model-answer">
+          <p className="text-xs font-bold uppercase tracking-wider text-emerald-800">Model answer</p>
+          <p className="text-slate-800 whitespace-pre-line">{q.correctAnswer}</p>
+          {q.rubric?.length ? (
+            <ul className="space-y-1" aria-label="Rubric">
+              {q.rubric.map((c) => (
+                <li key={c.id} className="flex justify-between gap-3 text-slate-700">
+                  <span>{c.description}</span>
+                  <span className="text-xs text-muted-foreground whitespace-nowrap">{formatPoints(c.points)}</span>
+                </li>
+              ))}
+            </ul>
+          ) : null}
+          {mode === "student" && <p className="text-xs text-muted-foreground">Compare your answer with the model answer: written answers aren&apos;t scored automatically.</p>}
+        </div>
+      )}
+    </div>
   );
 }

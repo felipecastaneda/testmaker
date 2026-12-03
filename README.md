@@ -129,6 +129,15 @@ production data or spends API credits. First run: `npx playwright install chromi
   (`src/lib/settings/resolve.ts`). The server enforces them: generation rejects models
   the organization hasn't enabled and adds the organization's and course's instructions
   to the prompt.
+- **Open questions** (*Short answer* and *Essay* in Question types): the student writes the
+  answer. The question keeps a **model answer** (stored in `correctAnswer`, no distractors) and a
+  **rubric** (`rubric: [{ id, description, points }]`, up to 8 lines) whose points are the
+  question's points. The AI writes both (1–2 rubric lines for short answers, 2–4 for essays; a
+  missing rubric becomes "Matches the model answer"). *Edit & review* edits the model answer and
+  rubric; *Take test* gives a text box and shows the model answer after submitting (not scored).
+  Print/Word leave writing lines and put the model answer and rubric in the key; GIFT exports
+  them as Moodle essays; Aiken (multiple choice only) leaves them out. They can't be assigned as
+  exams yet: grading them comes in step 5, part 3.
 - **Points and tags**: every question is worth points (default 1; new questions get the
   course's *Default points per question* setting) and has topic tags (the AI suggests 1–3;
   edit them freely). The review header shows the total, *Take test* scores by points, and
