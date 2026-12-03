@@ -242,6 +242,15 @@ production data or spends API credits. First run: `npx playwright install chromi
   answer key stays on the server: a verdict is sent only after the try is saved, the correct
   answer only once the question is over. The gradebook shows tries per question (cell tooltip)
   and the CSV a *Tries* column. Plan: [docs/plans/practice-mode.md](docs/plans/practice-mode.md).
+- **Several attempts (practice only)**: *Attempts per student* (1, 2, 3, 5, unlimited) and
+  *Score that counts* (highest, last, average) appear when *Mode* is Practice; exams and paper
+  always have one. After submitting, students see *Try again* ("Attempt 2 of 3"): a fresh attempt
+  with its own time limit and order. Attempt 1 keeps its id; attempt n is `<first id>-n`
+  (`retry: true`, `baseAttemptId`, `attemptNumber`), made with `create()` in a transaction, and
+  the first attempt holds `latestAttempt` and `extraAttempts`. The gradebook shows one row per
+  student with the counting score, "2 of 3 attempts" and each attempt's score; *Give another
+  attempt* (+) adds one try; *Reset* deletes all of a student's attempts. Student counts and the
+  student limit count students, not attempts. Plan: [docs/plans/multiple-attempts.md](docs/plans/multiple-attempts.md).
 - **After a deploy**, a page opened earlier calls server actions the new version no longer has;
   instead of spinning, TestMaker shows "TestMaker was just updated. Reload the page"
   (`src/lib/app-updated.ts`, `UpdateBanner`). The Inter font is bundled

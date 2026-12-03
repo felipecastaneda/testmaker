@@ -3,6 +3,7 @@ import { percentage } from "./grading";
 import type { AiSuggestion } from "./ai-grading";
 import type { ClassListEntry } from "./paper";
 import type { AssignmentSummary, QuestionType, RubricCriterion } from "./types";
+import { countingAttempt, type AttemptScoring } from "./attempts";
 
 /** A question as the professor sees it in the gradebook (includes the key). */
 export interface GradebookQuestion {
@@ -48,17 +49,63 @@ export interface GradebookAttempt {
   entry: "typed" | "scan" | null;
   /** A scanned sheet image is stored with this attempt. */
   hasScan: boolean;
+  /** Several attempts (practice): 1, 2, … and the id of the student's first attempt. */
+  attemptNumber: number;
+  baseId: string;
+  /** Extra attempts given with "Give another attempt" (stored on the first attempt). */
+  extraAttempts: number;
+  /** Rows in `attempts` only: every attempt of this student, oldest first. */
+  history?: AttemptHistoryEntry[];
+}
+
+export interface AttemptHistoryEntry {
+  id: string;
+  attemptNumber: number;
+  status: "in_progress" | "submitted";
+  submittedAt: string | null;
+  earned: number | null;
+  possible: number | null;
 }
 
 export interface GradebookView {
   assignment: AssignmentSummary;
   questions: GradebookQuestion[];
+  /** One row per student: the attempt whose score counts (see studentRows). */
   attempts: GradebookAttempt[];
+  /** Every attempt, retries included (grading written answers works per attempt). */
+  allAttempts: GradebookAttempt[];
   /** Paper exams: the optional class list (empty when none). */
   classList: ClassListEntry[];
   /** The organization allows AI grading suggestions. */
   aiGrading: boolean;
 }
+
+/**
+ * One row per student: the attempt whose score counts (highest, last or average), carrying the
+ * student's whole history. With one attempt each (exams, paper), the attempts as they are.
+ */
+export function studentRows(all: GradebookAttempt[], scoring: AttemptScoring): GradebookAttempt[] {
+  const byStudent = new Map<string, GradebookAttempt[]>();
+  for (const a of all) byStudent.set(a.baseId, [...(byStudent.get(a.baseId) ?? []), a]);
+  return [...byStudent.values()].map((list) => {
+    const ordered = [...list].sort((x, y) => x.attemptNumber - y.attemptNumber);
+    const first = ordered[0];
+    const counting = countingAttempt(ordered, scoring);
+    const history = ordered.map((a) => ({
+      id: a.id,
+      attemptNumber: a.attemptNumber,
+      status: a.status,
+      submittedAt: a.submittedAt,
+      earned: a.status === "submitted" && a.grade ? a.grade.earned : null,
+      possible: a.status === "submitted" && a.grade ? a.grade.possible : null,
+    }));
+    return { ...counting, extraAttempts: first.extraAttempts, history };
+  });
+}
+
+/** The student's attempt still in progress, if any (for extra time). */
+export const attemptInProgress = (row: GradebookAttempt): string | null =>
+  row.history?.find((h) => h.status === "in_progress")?.id ?? (row.status === "in_progress" ? row.id : null);
 
 export interface QuestionStats {
   answered: number;
@@ -123,6 +170,8 @@ export function gradebookCsv(view: GradebookView): string {
   // Signed-in students: their verified email, right after the ID.
   const withEmail = view.assignment.identity === "google" || view.assignment.identity === "sso";
   const withTries = view.assignment.mode === "practice";
+  // Practice with several attempts: attempts used and every attempt's score ("60; 80; 75").
+  const withAttempts = withTries && (view.assignment.maxAttempts !== 1 || view.attempts.some((a) => (a.history?.length ?? 1) > 1));
   const withPending = view.questions.some((q) => q.open);
   const header = [
     "Name",
@@ -138,6 +187,7 @@ export function gradebookCsv(view: GradebookView): string {
     ...(withPending ? ["To grade"] : []),
     "Left page",
     ...(withTries ? ["Tries"] : []),
+    ...(withAttempts ? ["Attempts", "Attempt scores"] : []),
     ...view.questions.map((_, i) => `Q${i + 1}`),
   ];
   const rows = [...view.attempts]
@@ -158,6 +208,7 @@ export function gradebookCsv(view: GradebookView): string {
         ...(withPending ? [g ? (g.pending ?? 0) : null] : []),
         a.focusLosses,
         ...(withTries ? [Object.values(a.tries).reduce((s, n) => s + n, 0)] : []),
+        ...(withAttempts ? [a.history?.length ?? 1, attemptScores(a)] : []),
         ...view.questions.map((q) => (g ? (g.perQuestion[q.id]?.points ?? 0) : null)),
       ];
     });
@@ -219,4 +270,11 @@ export function versionAverages(attempts: GradebookAttempt[]): { variant: string
 export function missingStudents(classList: ClassListEntry[], attempts: GradebookAttempt[]): ClassListEntry[] {
   const entered = new Set(attempts.map((a) => a.studentId.replace(/\s+/g, "").toUpperCase()));
   return classList.filter((e) => !entered.has(e.id));
+}
+
+/** Each attempt's percentage, oldest first ("60; 80; in progress"). */
+function attemptScores(row: GradebookAttempt): string {
+  return (row.history ?? [])
+    .map((h) => (h.status === "in_progress" ? "in progress" : h.earned !== null && h.possible ? `${percentage(h.earned, h.possible)}` : ""))
+    .join("; ");
 }

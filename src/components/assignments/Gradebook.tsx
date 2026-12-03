@@ -1,8 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
-import { Check, Clock, Download, Eye, EyeOff, Loader2, Minus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
-import { extendAttempt, getGradebook, getPaperScan, regradeQuestion, resetAttempt, setResultsReleased } from "@/app/actions/assignments";
+import { Check, Clock, Download, Eye, EyeOff, Loader2, Minus, Plus, RefreshCw, RotateCcw, Trash2, X } from "lucide-react";
+import { extendAttempt, getGradebook, getPaperScan, grantExtraAttempt, regradeQuestion, resetAttempt, setResultsReleased } from "@/app/actions/assignments";
 import type { PaperScanView } from "@/server/paper-repo";
 import { ScanSheetView } from "./ScanSheetView";
 import { ItemAnalysis } from "./ItemAnalysis";
@@ -13,6 +13,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { toast } from "@/hooks/use-toast";
 import { downloadBlob, fileSafeName } from "@/lib/exporters";
 import {
+  attemptInProgress,
   averagePercent,
   missingStudents,
   versionAverages,
@@ -24,6 +25,7 @@ import {
   type GradebookView,
 } from "@/lib/gradebook";
 import { percentage } from "@/lib/grading";
+import { allowedAttempts } from "@/lib/attempts";
 import { formatPoints } from "@/lib/question-utils";
 import type { ActionResult, AssignmentSummary } from "@/lib/types";
 
@@ -35,6 +37,32 @@ interface GradebookProps {
 
 const statusLabel = (a: GradebookAttempt) =>
   a.status === "in_progress" ? "In progress" : a.submittedBy === "deadline" ? "Submitted (time/close)" : "Submitted";
+
+/** "2 of 3 attempts", with each attempt's score (practice with several attempts). */
+function AttemptsUsed({ attempt, assignment }: { attempt: GradebookAttempt; assignment: AssignmentSummary }) {
+  const history = attempt.history ?? [];
+  const allowed = allowedAttempts(assignment, attempt.extraAttempts);
+  const used = history.length;
+  return (
+    <details className="mt-0.5 text-slate-600" data-testid="row-attempts">
+      <summary className="cursor-pointer select-none">
+        {Number.isFinite(allowed) ? `${used} of ${allowed} attempts` : `${used} ${used === 1 ? "attempt" : "attempts"}`}
+      </summary>
+      <ol className="mt-1 space-y-0.5">
+        {history.map((h) => (
+          <li key={h.id} className={h.id === attempt.id ? "font-semibold" : ""}>
+            #{h.attemptNumber}:{" "}
+            {h.status === "in_progress"
+              ? "in progress"
+              : h.earned !== null && h.possible !== null
+                ? `${formatPoints(h.earned).replace(/ pts?$/, "")} / ${formatPoints(h.possible)} (${percentage(h.earned, h.possible)}%)`
+                : "submitted"}
+          </li>
+        ))}
+      </ol>
+    </details>
+  );
+}
 
 export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
   const { callAction } = useAuth();
@@ -80,7 +108,9 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
   const submitted = attempts.filter((x) => x.status === "submitted").length;
   const isPaper = a.delivery === "paper";
   const hasOpen = questions.some((q) => q.open);
-  const toGrade = attempts.reduce((s, x) => s + (x.status === "submitted" ? (x.grade?.pending ?? 0) : 0), 0);
+  const toGrade = view.allAttempts.reduce((s, x) => s + (x.status === "submitted" ? (x.grade?.pending ?? 0) : 0), 0);
+  // Practice with several attempts (or extra ones given): attempts used per student.
+  const multi = a.mode === "practice" && !isPaper && (a.maxAttempts !== 1 || view.allAttempts.length > attempts.length || attempts.some((x) => x.extraAttempts > 0));
   const rows = [...attempts].sort((x, y) => x.studentName.localeCompare(y.studentName) || x.studentId.localeCompare(y.studentId));
   const canRelease = a.canEdit && !isPaper && a.resultsRelease !== "immediately";
 
@@ -91,8 +121,12 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
     const input = prompt(`Extra minutes for ${attempt.studentName}?`, "10");
     const minutes = Number(input);
     if (!input || !Number.isInteger(minutes) || minutes < 1) return;
-    void act((t) => extendAttempt(t, assignmentId, attempt.id, minutes), `${attempt.studentName} has ${minutes} more minutes`);
+    const target = attemptInProgress(attempt) ?? attempt.id;
+    void act((t) => extendAttempt(t, assignmentId, target, minutes), `${attempt.studentName} has ${minutes} more minutes`);
   };
+
+  const giveAttempt = (attempt: GradebookAttempt) =>
+    void act((t) => grantExtraAttempt(t, assignmentId, attempt.id), `${attempt.studentName || attempt.studentId} can make one more attempt`);
 
   const reset = (attempt: GradebookAttempt) => {
     if (isPaper) {
@@ -102,7 +136,9 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
     }
     if (
       !confirm(
-        `Reset ${attempt.studentName}'s attempt (${attempt.studentId})? Their answers and grade are deleted and they can start again. Use this if they switched devices or someone else used their ID.`
+        (attempt.history?.length ?? 1) > 1
+          ? `Reset ${attempt.studentName} (${attempt.studentId})? All ${attempt.history!.length} of their attempts, answers and grades are deleted and they start again from the first attempt. To allow just one more try, use "Give another attempt" instead.`
+          : `Reset ${attempt.studentName}'s attempt (${attempt.studentId})? Their answers and grade are deleted and they can start again. Use this if they switched devices or someone else used their ID.`
       )
     )
       return;
@@ -246,6 +282,7 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
                         {attempt.extended && attempt.status === "in_progress" && (
                           <span className="block text-amber-700">extra time until {new Date(attempt.deadline!).toLocaleTimeString()}</span>
                         )}
+                        {multi && <AttemptsUsed attempt={attempt} assignment={a} />}
                       </td>
                     )}
                     <td className="px-3 py-2 text-right whitespace-nowrap" data-testid="row-score">
@@ -290,9 +327,22 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
                     })}
                     {a.canEdit && (
                       <td className="px-2 py-2 whitespace-nowrap text-right">
-                        {attempt.status === "in_progress" && (
+                        {attemptInProgress(attempt) && (
                           <Button variant="ghost" size="sm" className="h-7 px-2 text-xs" onClick={() => extend(attempt)} disabled={busy} aria-label={`Extra time for ${attempt.studentName}`}>
                             <Clock className="h-3.5 w-3.5 mr-1" /> Time
+                          </Button>
+                        )}
+                        {a.mode === "practice" && !isPaper && a.maxAttempts !== null && (
+                          <Button
+                            variant="ghost"
+                            size="sm"
+                            className="h-7 px-2 text-xs"
+                            onClick={() => giveAttempt(attempt)}
+                            disabled={busy}
+                            title="Give another attempt (keeps their earlier attempts)"
+                            aria-label={`Give ${attempt.studentName || attempt.studentId} another attempt`}
+                          >
+                            <Plus className="h-3.5 w-3.5" />
                           </Button>
                         )}
                         <Button variant="ghost" size="sm" className="h-7 px-2 text-xs text-slate-500 hover:text-rose-600" onClick={() => reset(attempt)} disabled={busy} aria-label={`${isPaper ? "Delete" : "Reset"} ${attempt.studentName || attempt.studentId}`}>

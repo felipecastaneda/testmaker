@@ -5,6 +5,7 @@ import { Input } from "@/components/ui/input";
 import { MAX_STUDENTS_LIMIT, MAX_TIME_LIMIT_MINUTES, validateAssignmentOptions } from "@/lib/assignments";
 import { domainHint, IDENTITY_LABELS, STUDENT_IDENTITIES, type StudentIdentity, type StudentSso } from "@/lib/student-identity";
 import type { AssignmentMode } from "@/lib/practice";
+import { ATTEMPT_CHOICES, SCORING_LABELS, type AttemptScoring } from "@/lib/attempts";
 import type { AssignmentOptions, ResultsRelease } from "@/lib/types";
 
 /** ISO time → value for <input type="datetime-local"> in the user's time zone. */
@@ -52,11 +53,15 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
   const [maxStudents, setMaxStudents] = useState(String(initial.maxStudents));
   const [identity, setIdentity] = useState<StudentIdentity>(initial.identity);
   const [askStudentId, setAskStudentId] = useState(initial.askStudentId);
+  const [attempts, setAttempts] = useState(initial.maxAttempts === null ? "unlimited" : String(initial.maxAttempts ?? 1));
+  const [scoring, setScoring] = useState<AttemptScoring>(initial.attemptScoring ?? "highest");
 
   const emit = (
     next: Partial<{
       title: string;
       mode: AssignmentMode;
+      attempts: string;
+      scoring: AttemptScoring;
       opensAt: string;
       closesAt: string;
       limit: string;
@@ -68,7 +73,7 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
       askStudentId: boolean;
     }>
   ) => {
-    const v = { title, mode, opensAt, closesAt, limit, shuffleQuestions, resultsRelease, showCorrectAnswers, maxStudents, identity, askStudentId, ...next };
+    const v = { title, mode, attempts, scoring, opensAt, closesAt, limit, shuffleQuestions, resultsRelease, showCorrectAnswers, maxStudents, identity, askStudentId, ...next };
     const max = Number(v.maxStudents);
     const options: AssignmentOptions = {
       title: v.title.trim(),
@@ -82,6 +87,8 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
       maxStudents: max,
       identity: v.identity,
       askStudentId: v.askStudentId,
+      maxAttempts: v.mode !== "practice" ? 1 : v.attempts === "unlimited" ? null : Number(v.attempts),
+      attemptScoring: v.scoring,
     };
     const problem = !options.title
       ? "Please give the assignment a title."
@@ -131,6 +138,57 @@ export function AssignmentForm({ initial, onChange, identityLocked = false, allo
             : "Nothing is revealed until results are released."}
         </p>
       </div>
+
+      {mode === "practice" && (
+        <div className="grid sm:grid-cols-2 gap-3">
+          <div className="space-y-1.5">
+            <label htmlFor="assignment-attempts" className="text-sm font-medium">
+              Attempts per student
+            </label>
+            <select
+              id="assignment-attempts"
+              className={selectClass}
+              value={attempts}
+              onChange={(e) => {
+                setAttempts(e.target.value);
+                emit({ attempts: e.target.value });
+              }}
+            >
+              {ATTEMPT_CHOICES.map((n) => (
+                <option key={String(n)} value={n === null ? "unlimited" : String(n)}>
+                  {n === null ? "Unlimited" : String(n)}
+                </option>
+              ))}
+              {attempts !== "unlimited" && !ATTEMPT_CHOICES.includes(Number(attempts)) && <option value={attempts}>{attempts}</option>}
+            </select>
+          </div>
+          <div className="space-y-1.5">
+            <label htmlFor="assignment-scoring" className="text-sm font-medium">
+              Score that counts
+            </label>
+            <select
+              id="assignment-scoring"
+              className={selectClass}
+              value={scoring}
+              disabled={attempts === "1"}
+              onChange={(e) => {
+                const value = e.target.value as AttemptScoring;
+                setScoring(value);
+                emit({ scoring: value });
+              }}
+            >
+              {(Object.keys(SCORING_LABELS) as AttemptScoring[]).map((s) => (
+                <option key={s} value={s}>
+                  {SCORING_LABELS[s]}
+                </option>
+              ))}
+            </select>
+          </div>
+          <p className="text-xs text-muted-foreground sm:col-span-2 -mt-1">
+            Each attempt starts fresh, with the order shuffled again. Lowering the number later never deletes attempts already made.
+          </p>
+        </div>
+      )}
 
       <div className="grid sm:grid-cols-2 gap-3">
         <div className="space-y-1.5">

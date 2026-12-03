@@ -12,6 +12,7 @@ import { getDeliveryModes, getStudentSettings } from "./settings-repo";
 import { availabilityOf, DEFAULT_MAX_STUDENTS, makeJoinCode, validateAssignmentOptions } from "@/lib/assignments";
 import { paperProblem } from "@/lib/paper";
 import { modeOf } from "@/lib/practice";
+import { scoringOf } from "@/lib/attempts";
 import { identityOf, type StudentIdentity } from "@/lib/student-identity";
 import { totalPoints } from "@/lib/question-utils";
 import type { AssignmentOptions, AssignmentStatus, AssignmentSummary, PaperOptions, QuestionData } from "@/lib/types";
@@ -36,14 +37,20 @@ const JOIN_CODES = "joinCodes";
 const NOT_FOUND = "Assignment not found.";
 const IN_LIMIT = 30;
 
-/** Started/submitted counts, counted from the attempts (no shared counter that students write to). */
+/**
+ * Started/submitted counts, counted from the attempts (no shared counter that students write to).
+ * Counts students, not attempts: retries (practice) are left out. A retry only exists after the
+ * student submitted their first attempt, so the first attempts alone give both numbers.
+ */
 export async function countAttempts(ref: DocumentReference): Promise<{ started: number; submitted: number }> {
   const attempts = ref.collection("attempts");
-  const [started, submitted] = await Promise.all([
+  const [started, submitted, retries] = await Promise.all([
     attempts.count().get(),
     attempts.where("submittedAt", ">", "").count().get(),
+    attempts.where("retry", "==", true).select("submittedAt").get(),
   ]);
-  return { started: started.data().count, submitted: submitted.data().count };
+  const retriesSubmitted = retries.docs.filter((d) => typeof d.get("submittedAt") === "string" && d.get("submittedAt")).length;
+  return { started: started.data().count - retries.size, submitted: submitted.data().count - retriesSubmitted };
 }
 
 export function toSummary(
@@ -63,6 +70,8 @@ export function toSummary(
     testVersion: d.testVersion,
     title: d.title,
     mode: modeOf(d.mode),
+    maxAttempts: d.mode === "practice" ? (d.maxAttempts === null ? null : typeof d.maxAttempts === "number" ? d.maxAttempts : 1) : 1,
+    attemptScoring: scoringOf(d.attemptScoring),
     opensAt: d.opensAt ?? null,
     closesAt: d.closesAt ?? null,
     timeLimitMinutes: d.timeLimitMinutes ?? null,
@@ -167,6 +176,8 @@ export async function createAssignment(
 
   const base = {
     ...options,
+    // Several attempts only for online practice; exams and paper always have one.
+    maxAttempts: !paper && options.mode === "practice" ? options.maxAttempts : 1,
     identity,
     ...identityFields(identity, students),
     orgId,
@@ -265,6 +276,7 @@ export async function updateAssignment(
     timeLimitMinutes: patch.timeLimitMinutes !== undefined ? patch.timeLimitMinutes : current.timeLimitMinutes ?? null,
   };
   checkOptions(merged);
+  if ((patch.mode ?? modeOf(current.mode)) !== "practice" && current.delivery !== "paper") patch = { ...patch, maxAttempts: 1 };
   const update = { ...patch, ...(identityPatch ?? {}), updatedAt: new Date().toISOString() };
   await ref.update(update);
   return toSummary(id, { ...current, ...update }, true, await countAttempts(ref));

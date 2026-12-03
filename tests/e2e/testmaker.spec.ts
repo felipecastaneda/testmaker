@@ -654,6 +654,85 @@ test.describe.serial("TestMaker", () => {
     await student.context().close();
   });
 
+  test("practice attempts: try again, highest score counts, no extra attempt, give another attempt", async ({ page, browser }) => {
+    await signIn(page, E2E.teacher);
+    await page.getByRole("button", { name: "My Library" }).click();
+    await page.getByTestId("library-item").filter({ hasText: "Exam Source" }).getByRole("button", { name: /Open Test/ }).click();
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Title students see").fill("Practice Retry");
+    // Exams have one attempt: the setting only appears for practice.
+    await expect(dialog.getByLabel("Attempts per student")).toHaveCount(0);
+    await dialog.getByLabel("Mode").selectOption("practice");
+    await dialog.getByLabel("Attempts per student").selectOption("2");
+    await expect(dialog.getByLabel("Score that counts")).toHaveValue("highest");
+    await dialog.getByLabel("Students see their results").selectOption("immediately");
+    await dialog.getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByRole("heading", { name: "Practice Retry" })).toBeVisible();
+    await expect(page.getByText("2 per student · highest score counts")).toBeVisible();
+    const code = (await page.getByTestId("join-code").textContent())!;
+
+    // Attempt 1: submit without answering (0 points), and learn the answers from the results.
+    const student = await otherPerson(browser);
+    await student.goto(`/take/${code}`);
+    await student.getByLabel("Full name").fill("Rae");
+    await student.getByLabel("Student ID").fill("R-002");
+    await student.getByRole("button", { name: "Start exam" }).click();
+    await expect(student.getByTestId("exam-question")).toHaveCount(3);
+    student.once("dialog", (d) => d.accept());
+    await student.getByRole("button", { name: "Submit answers" }).click();
+    await expect(student.getByTestId("student-score")).toContainText("0 / 6");
+    await expect(student.getByTestId("attempt-label")).toHaveText("Attempt 1 of 2");
+    await expect(student.getByText("1 attempt left.")).toBeVisible();
+    const answers: { question: string; answer: string }[] = [];
+    for (const r of await student.getByTestId("result-question").all()) {
+      const question = (await r.locator("h2").textContent())!.replace(/^\s*\d+\.\s*/, "").trim();
+      const answer = (await r.locator("p", { hasText: "Correct answer:" }).locator("span.font-medium").textContent())!.trim();
+      answers.push({ question, answer });
+    }
+    expect(answers).toHaveLength(3);
+
+    // Attempt 2: a fresh start; answer everything right.
+    await student.getByRole("button", { name: "Try again" }).click();
+    const questions = student.getByTestId("exam-question");
+    await expect(questions).toHaveCount(3);
+    await expect(student.getByText("Rae · 0 of 3 answered")).toBeVisible();
+    for (const { question, answer } of answers) {
+      const q = questions.filter({ hasText: question });
+      await q.getByRole("radio", { name: answer }).click();
+      await q.getByRole("button", { name: "Check" }).click();
+      await expect(q.getByTestId("practice-feedback")).toContainText("Correct");
+    }
+    student.once("dialog", (d) => d.accept());
+    await student.getByRole("button", { name: "Submit answers" }).click();
+    await expect(student.getByTestId("student-score")).toContainText("6 / 6");
+    await expect(student.getByTestId("attempt-label")).toHaveText("Attempt 2 of 2");
+    await expect(student.getByRole("button", { name: "Try again" })).toHaveCount(0);
+
+    // The gradebook: one row, the higher score, attempts used.
+    await page.reload();
+    await expect(page.getByTestId("gradebook-summary")).toContainText("1 submitted · 0 in progress");
+    const row = page.getByTestId("gradebook-row").filter({ hasText: "Rae" });
+    await expect(row.getByTestId("row-score")).toContainText("6 / 6");
+    await expect(row.getByTestId("row-attempts")).toContainText("2 of 2 attempts");
+
+    // Give another attempt: the student can try a third time; the best score still counts.
+    await row.getByRole("button", { name: "Give Rae another attempt" }).click();
+    await expect(row.getByTestId("row-attempts")).toContainText("2 of 3 attempts");
+    await student.reload();
+    await student.getByRole("button", { name: "Try again" }).click();
+    await expect(student.getByTestId("exam-question")).toHaveCount(3);
+    await page.getByRole("button", { name: "Refresh gradebook" }).click();
+    await expect(row.getByTestId("row-attempts")).toContainText("3 of 3 attempts");
+    await expect(row.getByTestId("row-score")).toContainText("6 / 6");
+
+    const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Export CSV" }).click()]);
+    const csv = await readFile((await download.path())!, "utf8");
+    expect(csv).toContain("Attempts,Attempt scores");
+    expect(csv).toContain(`3,"0; 100; in progress"`);
+    await student.context().close();
+  });
+
   test("students sign in with Google: school domain only, student ID, resume on another device, email in gradebook", async ({ page, browser }) => {
     await signIn(page, E2E.teacher);
     // The organization accepts school.edu accounts only.

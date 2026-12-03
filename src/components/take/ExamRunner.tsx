@@ -2,9 +2,10 @@
 
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, Check, CheckCircle2, Clock, Loader2, X, XCircle } from "lucide-react";
-import { checkExamAnswer, getExam, recordFocusLoss, revealExamAnswer, saveExamAnswer, submitExam } from "@/app/actions/take";
+import { checkExamAnswer, getExam, recordFocusLoss, revealExamAnswer, saveExamAnswer, startNextExamAttempt, submitExam } from "@/app/actions/take";
 import { Button } from "@/components/ui/button";
-import type { StudentExamView } from "@/lib/exam-types";
+import type { JoinResult, StudentExamView } from "@/lib/exam-types";
+import { attemptLabel } from "@/lib/attempts";
 import type { PracticeFeedback } from "@/lib/practice";
 import { altOr } from "@/lib/question-images";
 import { formatPoints, optionLetter } from "@/lib/question-utils";
@@ -21,7 +22,16 @@ function formatRemaining(ms: number): string {
 }
 
 /** A student's exam: answer, autosave, countdown, submit, and results when released. */
-export function ExamRunner({ token, initial }: { token: string; initial: StudentExamView }) {
+export function ExamRunner({
+  token,
+  initial,
+  onNextAttempt,
+}: {
+  token: string;
+  initial: StudentExamView;
+  /** Practice with several attempts: "Try again" started a new attempt. */
+  onNextAttempt?: (next: JoinResult) => void;
+}) {
   const [view, setView] = useState(initial);
   const [answers, setAnswers] = useState<Record<string, string>>(initial.answers);
   const practice = initial.mode === "practice";
@@ -140,7 +150,7 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
     if (confirm(message)) void submit();
   };
 
-  if (!inProgress) return <Submitted view={view} />;
+  if (!inProgress) return <Submitted view={view} token={token} onNextAttempt={onNextAttempt} />;
 
   return (
     <div className="space-y-6">
@@ -332,13 +342,29 @@ function PracticeControls({
   );
 }
 
-function Submitted({ view }: { view: StudentExamView }) {
+function Submitted({ view, token, onNextAttempt }: { view: StudentExamView; token: string; onNextAttempt?: (next: JoinResult) => void }) {
   const result = view.result;
+  const attempt = view.attempt;
+  const [starting, setStarting] = useState(false);
+  const [retryError, setRetryError] = useState<string | null>(null);
+  const tryAgain = async () => {
+    setStarting(true);
+    setRetryError(null);
+    const next = await startNextExamAttempt(token);
+    setStarting(false);
+    if (next.success && next.data) onNextAttempt?.(next.data);
+    else setRetryError(next.error ?? "Couldn't start a new attempt. Try again.");
+  };
   return (
     <div className="space-y-6 pb-12">
       <div className="bg-white rounded-2xl border border-slate-100 shadow-sm p-6 sm:p-8 text-center space-y-3">
         <CheckCircle2 className="mx-auto h-12 w-12 text-emerald-500" />
         <h1 className="text-2xl font-bold font-headline text-slate-800">{view.title}</h1>
+        {attempt && (
+          <p className="text-sm font-medium text-slate-500" data-testid="attempt-label">
+            {attemptLabel(attempt.number, attempt.allowed ?? Infinity)}
+          </p>
+        )}
         <p className="text-slate-600">
           {view.submittedBy === "deadline"
             ? "The exam ended (time ran out or it was closed), so your saved answers were submitted."
@@ -360,6 +386,24 @@ function Submitted({ view }: { view: StudentExamView }) {
         ) : (
           <p className="text-sm text-slate-500 flex items-center justify-center gap-1.5" data-testid="results-pending">
             <AlertCircle className="h-4 w-4" /> {result && !result.released ? result.message : "Results aren't available yet."}
+          </p>
+        )}
+        {attempt?.canRetry && onNextAttempt && (
+          <div className="pt-2 space-y-1">
+            <Button onClick={tryAgain} disabled={starting}>
+              {starting && <Loader2 className="h-4 w-4 animate-spin" />}
+              Try again
+            </Button>
+            <p className="text-xs text-muted-foreground">
+              {attempt.allowed === null
+                ? "You can try as many times as you like."
+                : `${attempt.allowed - attempt.number} ${attempt.allowed - attempt.number === 1 ? "attempt" : "attempts"} left.`}
+            </p>
+          </div>
+        )}
+        {retryError && (
+          <p className="text-sm text-rose-600" role="alert">
+            {retryError}
           </p>
         )}
       </div>

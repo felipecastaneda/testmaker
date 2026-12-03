@@ -19,6 +19,7 @@ import { toast } from "@/hooks/use-toast";
 import { useCourses } from "@/hooks/use-courses";
 import { formatPoints } from "@/lib/question-utils";
 import { domainHint } from "@/lib/student-identity";
+import { SCORING_LABELS } from "@/lib/attempts";
 import type { AssignmentOptions, AssignmentStatus, AssignmentSummary } from "@/lib/types";
 
 const PAPER_HELP = "Print the exam and answer sheets, then enter each student's answers to grade them.";
@@ -249,7 +250,14 @@ export default function AssignmentPage() {
                       }
                     />
                     <Detail label="Mode" value={a.mode === "practice" ? "Practice: immediate feedback, retries (first try counts)" : "Exam"} />
-                    <Detail label="Attempts" value="1 per student" />
+                    <Detail
+                      label="Attempts"
+                      value={
+                        a.mode !== "practice" || a.maxAttempts === 1
+                          ? "1 per student"
+                          : `${a.maxAttempts === null ? "Unlimited" : `${a.maxAttempts} per student`} · ${SCORING_LABELS[a.attemptScoring].toLowerCase()} score counts`
+                      }
+                    />
                     <Detail label="Results" value={RESULTS_RELEASE_LABELS[a.resultsRelease]} />
                     <Detail label="Correct answers" value={a.showCorrectAnswers ? "Shown with results" : "Not shown"} />
                     <Detail label="Question order" value={a.shuffleQuestions ? "Shuffled per student" : "Same for everyone"} />

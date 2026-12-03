@@ -43,6 +43,14 @@ export interface StudentExamView {
   submittedAt?: string;
   submittedBy?: "student" | "deadline" | "teacher";
   result?: StudentResult;
+  /** Practice assignments with several attempts. */
+  attempt?: {
+    number: number;
+    /** null = unlimited. */
+    allowed: number | null;
+    /** Submitted, the assignment is open, and attempts remain. */
+    canRetry: boolean;
+  };
 }
 
 export interface JoinResult {

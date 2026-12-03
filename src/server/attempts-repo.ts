@@ -5,6 +5,7 @@ import { adminAuth, adminDb } from "./admin";
 import { UserFacingError } from "./errors";
 import { attemptIsOver, availabilityOf, DEFAULT_MAX_STUDENTS, isValidJoinCode, normalizeJoinCode } from "@/lib/assignments";
 import type { JoinResult, PublicAssignmentInfo, StudentExamView } from "@/lib/exam-types";
+import { allowedAttempts, nthAttemptId } from "@/lib/attempts";
 import { attemptDeadline, cleanName, gradeAttempt, studentKeyOf, studentResult, type AttemptGrade } from "@/lib/grading";
 import { isOpen, OPEN_MAX_LENGTH, orderOptions } from "@/lib/question-utils";
 import { applyTry, EMPTY_PRACTICE, feedbackFor, isRight, modeOf, type PracticeFeedback, type PracticeState } from "@/lib/practice";
@@ -151,6 +152,83 @@ async function finishIfOver(ctx: AttemptContext): Promise<AttemptContext> {
 }
 
 // ---------------------------------------------------------------------------
+// Several attempts (practice)
+// ---------------------------------------------------------------------------
+
+const attemptNumberOf = (attempt: FirebaseFirestore.DocumentData): number =>
+  typeof attempt.attemptNumber === "number" && attempt.attemptNumber > 1 ? attempt.attemptNumber : 1;
+
+/** The student's first attempt, which holds latestAttempt and extraAttempts for all of them. */
+function baseRefOf(ctx: AttemptContext): DocumentReference {
+  const baseId = typeof ctx.attempt.baseAttemptId === "string" ? ctx.attempt.baseAttemptId : ctx.attemptRef.id;
+  return ctx.assignmentRef.collection(ATTEMPTS).doc(baseId);
+}
+
+async function baseOf(ctx: AttemptContext): Promise<{ latest: number; extraAttempts: number }> {
+  const data = ctx.attempt.baseAttemptId ? (await baseRefOf(ctx).get()).data() ?? {} : ctx.attempt;
+  return { latest: attemptNumberOf({ attemptNumber: data.latestAttempt }), extraAttempts: Number(data.extraAttempts) || 0 };
+}
+
+/**
+ * "Try again": start the student's next attempt (practice only), once the latest one is submitted.
+ * If a newer attempt already exists (another tab, a double click), that one is resumed instead.
+ * Each attempt is a fresh start: empty answers, its own time limit, the order shuffled again.
+ */
+export async function startNextAttempt(token: string, userAgent: string): Promise<JoinResult> {
+  const ctx = await finishIfOver(await loadAttempt(token));
+  if (modeOf(ctx.assignment.mode) !== "practice") throw new UserFacingError("This exam allows one attempt.");
+  if (!ctx.attempt.submittedAt) throw new UserFacingError("Submit this attempt first.");
+  const now = availability(ctx.assignment);
+  if (now !== "open") throw new UserFacingError(NOT_AVAILABLE[now]);
+
+  const db = adminDb();
+  const baseRef = baseRefOf(ctx);
+  const secret = randomBytes(32).toString("base64url");
+  const questionIds = [...(await readQuestions(ctx.assignmentRef)).keys()];
+  const d = ctx.assignment;
+
+  const attemptId = await db.runTransaction(async (tx) => {
+    const base = await tx.get(baseRef);
+    if (!base.exists) throw new UserFacingError("This exam session isn't valid any more. Open the exam link again.");
+    const latest = attemptNumberOf({ attemptNumber: base.get("latestAttempt") });
+    const latestRef = ctx.assignmentRef.collection(ATTEMPTS).doc(nthAttemptId(baseRef.id, latest));
+    const latestSnap = latest === 1 ? base : await tx.get(latestRef);
+    // A newer attempt is still in progress: continue it.
+    if (latestSnap.exists && !latestSnap.get("submittedAt")) {
+      tx.update(latestRef, { tokenHash: sha256(secret), userAgent: userAgent.slice(0, 200), resumedAt: new Date().toISOString() });
+      return latestRef.id;
+    }
+    const n = latest + 1;
+    if (n > allowedAttempts(d, base.get("extraAttempts"))) throw new UserFacingError("You've used all your attempts.");
+    const ref = ctx.assignmentRef.collection(ATTEMPTS).doc(nthAttemptId(baseRef.id, n));
+    const first = base.data()!;
+    const startedAt = new Date();
+    tx.create(ref, {
+      tokenHash: sha256(secret),
+      baseAttemptId: baseRef.id,
+      attemptNumber: n,
+      retry: true,
+      studentName: first.studentName,
+      studentId: first.studentId,
+      studentKey: first.studentKey,
+      ...(first.uid ? { uid: first.uid, email: first.email ?? null, provider: first.provider ?? null } : {}),
+      startedAt: startedAt.toISOString(),
+      deadline: attemptDeadline(startedAt, d.closesAt ?? null, d.timeLimitMinutes ?? null),
+      order: d.shuffleQuestions ? seededShuffle(questionIds, ref.id) : questionIds,
+      answers: {},
+      focusLosses: 0,
+      userAgent: userAgent.slice(0, 200),
+      updatedAt: startedAt.toISOString(),
+    });
+    tx.update(baseRef, { latestAttempt: n });
+    return ref.id;
+  });
+
+  const next = `${ctx.assignmentRef.id}.${attemptId}.${secret}`;
+  return { token: next, view: await getExamView(next) };
+}
+
+// ---------------------------------------------------------------------------
 // The student's view
 // ---------------------------------------------------------------------------
 
@@ -179,6 +257,19 @@ async function buildView(ctx: AttemptContext): Promise<StudentExamView> {
     for (const q of ordered) {
       const feedback = states[q.id] ? feedbackFor(q, states[q.id], showAnswers) : null;
       if (feedback) view.practice[q.id] = feedback;
+    }
+  }
+  if (mode === "practice") {
+    const base = await baseOf(ctx);
+    const allowed = allowedAttempts(ctx.assignment, base.extraAttempts);
+    const number = attemptNumberOf(ctx.attempt);
+    if (allowed > 1 || number > 1) {
+      view.attempt = {
+        number,
+        allowed: Number.isFinite(allowed) ? allowed : null,
+        canRetry:
+          !!ctx.attempt.submittedAt && availability(ctx.assignment) === "open" && number >= base.latest && number < allowed,
+      };
     }
   }
   if (ctx.attempt.submittedAt) {
@@ -284,9 +375,13 @@ export async function joinAssignment(
 
   // Signed in again (another device, cleared browser): resume the same attempt with a new
   // token. The old token stops working, so only one device at a time can answer.
-  if (joiner.account && (await attemptRef.get()).exists) {
-    await attemptRef.update({ tokenHash: sha256(secret), userAgent: userAgent.slice(0, 200), resumedAt: new Date().toISOString() });
-    const token = `${snap.id}.${attemptRef.id}.${secret}`;
+  // With several attempts (practice), that's their latest one.
+  const existing = joiner.account ? await attemptRef.get() : null;
+  if (existing?.exists) {
+    const latest = attemptNumberOf({ attemptNumber: existing.get("latestAttempt") });
+    const resumeRef = assignmentRef.collection(ATTEMPTS).doc(nthAttemptId(attemptRef.id, latest));
+    await resumeRef.update({ tokenHash: sha256(secret), userAgent: userAgent.slice(0, 200), resumedAt: new Date().toISOString() });
+    const token = `${snap.id}.${resumeRef.id}.${secret}`;
     return { token, view: await getExamView(token) };
   }
 
@@ -297,7 +392,10 @@ export async function joinAssignment(
   // The professor's student limit. A count, not a shared counter, so a whole class joining
   // at once never queues on one document (approximate under a burst; it's an abuse guard).
   const limit = Math.min(d.maxStudents ?? DEFAULT_MAX_STUDENTS, MAX_ATTEMPTS_PER_ASSIGNMENT);
-  if ((await assignmentRef.collection(ATTEMPTS).count().get()).data().count >= limit) {
+  // Students, not attempts: retries (practice) aren't counted.
+  const attempts = assignmentRef.collection(ATTEMPTS);
+  const [all, retries] = await Promise.all([attempts.count().get(), attempts.where("retry", "==", true).count().get()]);
+  if (all.data().count - retries.data().count >= limit) {
     throw new UserFacingError("This exam has reached its student limit. Ask your professor.");
   }
 

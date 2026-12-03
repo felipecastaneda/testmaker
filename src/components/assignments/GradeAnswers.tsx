@@ -36,7 +36,7 @@ export function GradeAnswers({ assignmentId, view, canEdit, onChanged, onViewSca
   const q = open.find((x) => x.id === questionId) ?? open[0];
 
   // A stable, anonymous order: by attempt id, not by name.
-  const submitted = useMemo(() => view.attempts.filter((a) => a.status === "submitted" && a.grade).sort((x, y) => x.id.localeCompare(y.id)), [view.attempts]);
+  const submitted = useMemo(() => view.allAttempts.filter((a) => a.status === "submitted" && a.grade).sort((x, y) => x.id.localeCompare(y.id)), [view.allAttempts]);
   if (!q) return null;
   const pendingFor = (x: GradebookQuestion) => submitted.filter((a) => a.grade!.perQuestion[x.id]?.status === "pending").length;
   const shown = submitted.filter((a) => !onlyPending || a.grade!.perQuestion[q.id]?.status === "pending");
@@ -173,7 +173,7 @@ export function GradeAnswers({ assignmentId, view, canEdit, onChanged, onViewSca
             <AnswerCard
               // Re-mounted when a suggestion arrives, so it fills the inputs.
               key={`${attempt.id}:${q.id}:${attempt.aiSuggestions[q.id]?.at ?? ""}`}
-              label={showNames ? `${attempt.studentName || attempt.studentId}` : `Student ${submitted.indexOf(attempt) + 1}`}
+              label={`${showNames ? attempt.studentName || attempt.studentId : `Student ${submitted.indexOf(attempt) + 1}`}${attempt.attemptNumber > 1 ? ` (attempt ${attempt.attemptNumber})` : ""}`}
               attempt={attempt}
               question={q}
               canEdit={canEdit}

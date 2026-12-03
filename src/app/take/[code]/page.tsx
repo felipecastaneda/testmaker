@@ -83,7 +83,18 @@ export default function TakeExamPage() {
               }}
             />
           )}
-          {phase.kind === "exam" && <ExamRunner token={phase.token} initial={phase.view} />}
+          {phase.kind === "exam" && (
+            <ExamRunner
+              key={phase.token}
+              token={phase.token}
+              initial={phase.view}
+              onNextAttempt={(next) => {
+                localStorage.setItem(storageKey(code), next.token);
+                setPhase({ kind: "exam", token: next.token, view: next.view });
+                window.scrollTo({ top: 0 });
+              }}
+            />
+          )}
         </div>
       </main>
     </div>
