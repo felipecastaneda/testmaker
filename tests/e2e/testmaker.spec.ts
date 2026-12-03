@@ -504,6 +504,15 @@ test.describe.serial("TestMaker", () => {
     expect(csv).toMatch(/\r\nDana,D-004,Submitted,[^,]+,[^,]+,\d+,6,6,100,\d+,2,2,2\r\n/);
     expect(csv).toMatch(/\r\nEli,E-005,In progress,/);
 
+    // Item analysis: per-question statistics from submitted attempts (only Dana so far).
+    await page.getByRole("tab", { name: "Questions" }).click();
+    const analysis = page.getByTestId("item-analysis");
+    await expect(analysis.getByTestId("item-row")).toHaveCount(3);
+    await expect(analysis.getByText("1 submitted · average 100% · median 100%")).toBeVisible();
+    await expect(analysis.getByTestId("item-difficulty").first()).toHaveText("Difficulty 100%");
+    await expect(analysis.getByText("With fewer than 10 submissions", { exact: false })).toBeVisible();
+    await page.getByRole("tab", { name: "Students" }).click();
+
     // Reset Eli: his old session ends and he can start again with the same ID.
     page.once("dialog", (d) => d.accept());
     await page.getByRole("button", { name: "Reset Eli" }).click();

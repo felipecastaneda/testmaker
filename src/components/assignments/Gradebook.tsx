@@ -5,6 +5,7 @@ import { Check, Clock, Download, Eye, EyeOff, Loader2, Minus, RefreshCw, RotateC
 import { extendAttempt, getGradebook, getPaperScan, regradeQuestion, resetAttempt, setResultsReleased } from "@/app/actions/assignments";
 import type { PaperScanView } from "@/server/paper-repo";
 import { ScanSheetView } from "./ScanSheetView";
+import { ItemAnalysis } from "./ItemAnalysis";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -41,6 +42,7 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
   const [busy, setBusy] = useState(false);
   const [regrading, setRegrading] = useState<GradebookQuestion | null>(null);
   const [viewing, setViewing] = useState<GradebookAttempt | null>(null);
+  const [tab, setTab] = useState<"students" | "questions">("students");
 
   const load = useCallback(async () => {
     const result = await callAction((t) => getGradebook(t, assignmentId));
@@ -147,9 +149,26 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
         </p>
       )}
 
+      {attempts.length > 0 && (
+        <div className="flex gap-1 rounded-lg bg-slate-100 p-1 w-fit" role="tablist" aria-label="Gradebook view">
+          {(["students", "questions"] as const).map((v) => (
+            <button
+              key={v}
+              type="button"
+              role="tab"
+              aria-selected={tab === v}
+              onClick={() => setTab(v)}
+              className={`px-3 py-1 rounded-md text-xs font-semibold ${tab === v ? "bg-white shadow text-slate-800" : "text-slate-500 hover:text-slate-800"}`}
+            >
+              {v === "students" ? "Students" : "Questions"}
+            </button>
+          ))}
+        </div>
+      )}
+
       {attempts.length === 0 ? (
         <p className="text-sm text-slate-500 py-6 text-center">{isPaper ? "No answers entered yet." : "No students have started yet."}</p>
-      ) : (
+      ) : tab === "students" ? (
         <div className="overflow-x-auto rounded-xl border border-slate-100">
           <table className="w-full text-sm" aria-label="Gradebook">
             <thead className="bg-slate-50 text-xs text-slate-500">
@@ -279,6 +298,8 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
             </tbody>
           </table>
         </div>
+      ) : (
+        <ItemAnalysis questions={questions} attempts={attempts} canEdit={a.canEdit} onRegrade={setRegrading} />
       )}
 
       {viewing && <ScanDialog assignmentId={assignmentId} attempt={viewing} onClose={() => setViewing(null)} />}

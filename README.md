@@ -172,6 +172,13 @@ production data or spends API credits. First run: `npx playwright install chromi
   for their ID). **Requires upgrading the project to Identity Platform** (paid beyond 50 SSO
   users a month); until then saving shows a warning. The Auth emulator can't register
   providers, so tests skip that step but sign in through the emulator's pop-up.
+- **Item analysis** (gradebook → *Questions*, online and paper exams; `src/lib/item-analysis.ts`):
+  per question, **difficulty** (share right), **discrimination** (top 27% minus bottom 27% of
+  total scores) and how many chose each option (overall, top and bottom groups), plus the exam's
+  mean, median and **KR-20 reliability**. Flags: very hard/easy, low or negative discrimination,
+  a wrong option chosen by more top students than the key (often a wrong key), unused wrong
+  options. Discrimination, reliability and their flags need 10+ submissions. *Regrade* is one
+  click away. Plan: [docs/plans/step-5-open-questions.md](docs/plans/step-5-open-questions.md).
 - **Practice mode** (per assignment, *Mode* in the Assign dialog): students tap *Check* after each
   answer, retry until it's right (an option already tried can't be checked again), and then see
   the explanation (if *Show correct answers* is on; then *Show answer* is also offered after a
