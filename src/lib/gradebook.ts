@@ -1,5 +1,6 @@
 import type { AttemptGrade } from "./grading";
 import { percentage } from "./grading";
+import type { AiSuggestion } from "./ai-grading";
 import type { ClassListEntry } from "./paper";
 import type { AssignmentSummary, QuestionType, RubricCriterion } from "./types";
 
@@ -36,6 +37,8 @@ export interface GradebookAttempt {
   focusLosses: number;
   /** Practice mode: tries per question (first try is graded). */
   tries: Record<string, number>;
+  /** AI grading suggestions per written question (professors only; never a grade). */
+  aiSuggestions: Record<string, AiSuggestion>;
   /** Signed-in students: their verified email. */
   email: string | null;
   /** Paper attempts were typed (or scanned) in by the professor. */
@@ -53,6 +56,8 @@ export interface GradebookView {
   attempts: GradebookAttempt[];
   /** Paper exams: the optional class list (empty when none). */
   classList: ClassListEntry[];
+  /** The organization allows AI grading suggestions. */
+  aiGrading: boolean;
 }
 
 export interface QuestionStats {

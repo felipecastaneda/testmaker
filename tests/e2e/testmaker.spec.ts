@@ -1045,6 +1045,67 @@ test.describe.serial("TestMaker", () => {
     await student.context().close();
   });
 
+  test("AI grading suggestions: off by default, turned on in Settings, suggest, review, accept", async ({ page, browser }) => {
+    await signIn(page, E2E.teacher);
+    await page.getByRole("button", { name: "My Library" }).click();
+    await page.getByTestId("library-item").filter({ hasText: "Written Quiz" }).getByRole("button", { name: /Open Test/ }).click();
+    await page.getByRole("button", { name: "Assign", exact: true }).click();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Title students see").fill("Written Quiz AI");
+    await dialog.getByLabel("Students see their results").selectOption("immediately");
+    await dialog.getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByRole("heading", { name: "Written Quiz AI" })).toBeVisible();
+    const assignmentUrl = page.url();
+    const code = (await page.getByTestId("join-code").textContent())!;
+
+    // A student answers question 1 using its own words (the fake AI rewards overlap with the model answer).
+    const student = await otherPerson(browser);
+    await student.goto(`/take/${code}`);
+    await student.getByLabel("Full name").fill("Ari");
+    await student.getByLabel("Student ID").fill("A-777");
+    await student.getByRole("button", { name: "Start exam" }).click();
+    const q1Text = (await student.getByTestId("exam-question").first().getByRole("heading").textContent())!;
+    await student.getByLabel("Your answer to question 1").fill(q1Text.replace(/^.*?:\s*/, ""));
+    await student.getByLabel("Your answer to question 1").blur();
+    await expect(student.getByTestId("save-status")).toHaveText("All answers saved");
+    student.once("dialog", (d) => d.accept());
+    await student.getByRole("button", { name: "Submit answers" }).click();
+    await expect(student.getByTestId("results-grading")).toBeVisible();
+
+    // Off by default: the grading view explains where to turn it on.
+    await page.reload();
+    await page.getByRole("tab", { name: /Grade written answers/ }).click();
+    await expect(page.getByTestId("ai-grading-off")).toBeVisible();
+    await expect(page.getByRole("button", { name: /Suggest scores/ })).toHaveCount(0);
+
+    // An owner turns it on for the organization.
+    await page.getByRole("link", { name: "Settings" }).click();
+    await page.getByRole("tab", { name: "Organization" }).click();
+    await page.getByLabel("AI grading suggestions").check();
+    await page.getByRole("button", { name: "Save organization settings" }).click();
+    await expect(page.getByText("Settings saved", { exact: true })).toBeVisible();
+
+    // Suggest, review the reasons, accept.
+    await page.goto(assignmentUrl);
+    await page.getByRole("tab", { name: /Grade written answers/ }).click();
+    const grading = page.getByTestId("grade-answers");
+    await grading.getByLabel("Question").selectOption({ index: 0 });
+    await grading.getByRole("button", { name: "Suggest scores (1)" }).click();
+    await expect(page.getByText("Suggested scores for 1 answer", { exact: true })).toBeVisible();
+    const card = grading.getByTestId("answer-card");
+    await expect(card.getByTestId("ai-suggested")).toHaveText("AI suggestion: 2 pts");
+    await expect(card.getByTestId("ai-reason").first()).toHaveText("AI: Matches the model answer.");
+    await expect(card.getByLabel("Comment for the student")).toHaveValue("Good answer.");
+    page.once("dialog", (d) => d.accept());
+    await grading.getByRole("button", { name: "Accept 1 suggestion" }).click();
+    await expect(page.getByText("Saved 1 suggested grade", { exact: true })).toBeVisible();
+    await expect(grading.getByTestId("grade-done")).toBeVisible();
+
+    await student.reload();
+    await expect(student.getByTestId("grader-comment")).toContainText("Good answer.");
+    await student.context().close();
+  });
+
   test("courses: create, save into, move, archive and delete", async ({ page }) => {
     await signIn(page, E2E.teacher);
     await page.getByRole("button", { name: "My Library" }).click();
@@ -1104,7 +1165,7 @@ test.describe.serial("TestMaker", () => {
 
     // Organization: rename, allow only GPT, add instructions, lock "assistants can edit".
     await page.getByRole("tab", { name: "Organization" }).click();
-    await page.getByLabel("Name").fill("Teacher Workspace");
+    await page.getByLabel("Name", { exact: true }).fill("Teacher Workspace");
     await page.getByRole("checkbox", { name: "Gemini 3.6" }).uncheck();
     await page.getByLabel("Organization instructions for the AI").fill("Write in Spanish.");
     await page.getByTestId("org-setting-assistants.canEdit").getByLabel("Lock for all courses").check();
@@ -1122,7 +1183,7 @@ test.describe.serial("TestMaker", () => {
     // Settings survive a reload.
     await page.reload();
     await page.getByRole("tab", { name: "Organization" }).click();
-    await expect(page.getByLabel("Name")).toHaveValue("Teacher Workspace");
+    await expect(page.getByLabel("Name", { exact: true })).toHaveValue("Teacher Workspace");
     await expect(page.getByRole("checkbox", { name: "Gemini 3.6" })).not.toBeChecked();
 
     // Generation: Gemini is skipped and both instructions reach the AI.

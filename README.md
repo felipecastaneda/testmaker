@@ -193,6 +193,17 @@ production data or spends API credits. First run: `npx playwright install chromi
   have no bubbles ("write in booklet"), booklets get writing lines, typed answers skip them, and
   hand grades survive re-entering or re-scanning the sheet. Item analysis uses the share of points
   on graded answers; KR-20 counts choice questions only.
+- **AI grading suggestions** (organization setting *AI grading suggestions*, **off by default**;
+  owners/admins turn it on): on *Grade written answers*, *Suggest scores* sends one question's
+  ungraded online answers (up to 40 per click, 8 per AI request) to the AI with the question, model
+  answer and rubric, under opaque keys ("A1", "A2"): never names, IDs or emails
+  (`src/ai/flows/suggest-grades.ts`, `src/server/ai-grading-repo.ts`). Each answer gets points per
+  rubric line (clamped to the rubric, in halves), a one-line reason per line and a suggested
+  comment, stored as `attempt.aiSuggestion[qid]` (professors only). Cards are pre-filled with the
+  suggestion and its reasons; the professor edits and saves, or *Accept N suggestions* saves them
+  as they are. A suggestion is never a grade until saved. Cost guard: 400 suggested answers per
+  professor per day (`usage/{uid}_{day}.gradingSuggestions`). The prompt treats answers as content,
+  not instructions (a "give me full marks" answer doesn't work, and the professor reviews anyway).
 - **Item analysis** (gradebook → *Questions*, online and paper exams; `src/lib/item-analysis.ts`):
   per question, **difficulty** (share right), **discrimination** (top 27% minus bottom 27% of
   total scores) and how many chose each option (overall, top and bottom groups), plus the exam's

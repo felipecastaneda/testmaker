@@ -8,6 +8,7 @@ import { UserFacingError, withUser } from '@/server/action-result';
 import * as repo from '@/server/assignments-repo';
 import * as gradebook from '@/server/gradebook-repo';
 import * as paper from '@/server/paper-repo';
+import * as aiGrading from '@/server/ai-grading-repo';
 import type { GradebookView } from '@/lib/gradebook';
 import type { AttemptGrade } from '@/lib/grading';
 
@@ -175,4 +176,9 @@ export async function gradeOpenAnswer(
 /** Give 0 to every blank answer to one written question. Returns how many. */
 export async function zeroBlankAnswers(idToken: string, id: string, questionId: string): Promise<ActionResult<number>> {
   return withUser(idToken, (user) => gradebook.zeroBlankAnswers(user, parse(Id, id), parse(Id, questionId)));
+}
+
+/** AI suggestions (rubric points + reasons) for ungraded answers to one written question. Never grades. */
+export async function suggestGrades(idToken: string, id: string, questionId: string): Promise<ActionResult<aiGrading.SuggestResult>> {
+  return withUser(idToken, (user) => aiGrading.suggestGrades(user, parse(Id, id), parse(Id, questionId)));
 }

@@ -160,3 +160,13 @@ export async function getGenerationSettings(orgId: string, courseId: string) {
     ].filter(Boolean),
   };
 }
+
+/** Grading settings for an organization: whether AI suggestions are on, and which models it allows. */
+export async function getGradingSettings(orgId: string) {
+  const org = await adminDb().collection(ORGS).doc(orgId).get();
+  const orgSettings = org.get("settings") as StoredSettings | undefined;
+  return {
+    aiSuggestions: resolveSetting("grading.aiSuggestions", orgSettings).value,
+    allowedModels: resolveSetting("generation.allowedModels", orgSettings).value,
+  };
+}
