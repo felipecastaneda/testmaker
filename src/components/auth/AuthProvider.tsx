@@ -8,6 +8,8 @@ import {
   sendEmailVerification,
   sendPasswordResetEmail,
   signInWithEmailAndPassword,
+  signInWithPopup,
+  GoogleAuthProvider,
   signOut as firebaseSignOut,
   type User,
 } from "firebase/auth";
@@ -27,6 +29,8 @@ interface AuthContextValue {
   access: AccessState;
   signIn: (email: string, password: string) => Promise<void>;
   signUp: (email: string, password: string) => Promise<void>;
+  /** Google sign-in in a pop-up. Resolves false if the pop-up was closed. */
+  signInWithGoogle: () => Promise<boolean>;
   resetPassword: (email: string) => Promise<void>;
   resendVerification: () => Promise<void>;
   /** Re-check whether the user has clicked the verification link. */
@@ -50,6 +54,9 @@ const FRIENDLY_ERRORS: Record<string, string> = {
   "auth/weak-password": "Please choose a password with at least 8 characters.",
   "auth/too-many-requests": "Too many attempts. Please wait a minute and try again.",
   "auth/network-request-failed": "Network error. Check your connection and try again.",
+  "auth/popup-blocked": "Your browser blocked the sign-in pop-up. Allow pop-ups for this site and try again.",
+  "auth/unauthorized-domain": "Google sign-in isn't set up for this web address yet.",
+  "auth/account-exists-with-different-credential": "This email already has an account. Sign in with your password.",
 };
 
 export function friendlyAuthError(error: unknown): string {
@@ -101,6 +108,18 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
       signUp: async (email, password) => {
         const cred = await createUserWithEmailAndPassword(clientAuth(), email.trim(), password);
         await sendEmailVerification(cred.user);
+      },
+      signInWithGoogle: async () => {
+        const provider = new GoogleAuthProvider();
+        provider.setCustomParameters({ prompt: "select_account" });
+        try {
+          await signInWithPopup(clientAuth(), provider);
+          return true;
+        } catch (error) {
+          const code = (error as { code?: string }).code ?? "";
+          if (code === "auth/popup-closed-by-user" || code === "auth/cancelled-popup-request") return false;
+          throw error;
+        }
       },
       resetPassword: async (email) => {
         await sendPasswordResetEmail(clientAuth(), email.trim());
