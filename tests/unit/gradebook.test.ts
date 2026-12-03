@@ -36,6 +36,9 @@ function attempt(over: Partial<GradebookAttempt> & { answers: Record<string, str
     email: null,
     tries: {},
     aiSuggestions: {},
+    attemptNumber: 1,
+    baseId: over.studentId ?? "x",
+    extraAttempts: 0,
     ...over,
   };
 }
@@ -63,7 +66,7 @@ describe("questionStats", () => {
 });
 
 describe("gradebookCsv", () => {
-  const view: GradebookView = { assignment: {} as AssignmentSummary, questions, attempts, classList: [], aiGrading: false };
+  const view: GradebookView = { assignment: {} as AssignmentSummary, questions, attempts, allAttempts: attempts, classList: [], aiGrading: false };
   const csv = gradebookCsv(view);
   const lines = csv.replace(/^﻿/, "").trimEnd().split("\r\n");
 
@@ -108,7 +111,7 @@ describe("paper helpers", () => {
 describe("gradebook CSV with Google sign-in", () => {
   it("adds the verified email after the student ID", () => {
     const a = attempt({ studentName: "Ana", studentId: "A1", answers: {}, email: "ana@school.edu" });
-    const csv = gradebookCsv({ assignment: { identity: "google" } as AssignmentSummary, questions, attempts: [a], classList: [], aiGrading: false });
+    const csv = gradebookCsv({ assignment: { identity: "google" } as AssignmentSummary, questions, attempts: [a], allAttempts: [a], classList: [], aiGrading: false });
     const lines = csv.replace(/^﻿/, "").trimEnd().split("\r\n");
     expect(lines[0].startsWith("Name,Student ID,Email,Status,")).toBe(true);
     expect(lines[1].startsWith("Ana,A1,ana@school.edu,Submitted,")).toBe(true);

@@ -17,6 +17,8 @@ const Time = z.string().datetime({ offset: true, message: 'Invalid date.' }).nul
 const Options = z.object({
   title: z.string().trim().min(1, 'Please give the assignment a title.').max(120, 'Titles are limited to 120 characters.'),
   mode: z.enum(['exam', 'practice']),
+  maxAttempts: z.number().int().min(1, 'Allow at least 1 attempt.').max(20, 'At most 20 attempts (or unlimited).').nullable(),
+  attemptScoring: z.enum(['highest', 'last', 'average']),
   opensAt: Time,
   closesAt: Time,
   timeLimitMinutes: z.number().int().min(1).max(MAX_TIME_LIMIT_MINUTES).nullable(),
@@ -130,6 +132,11 @@ export async function setResultsReleased(idToken: string, id: string, released: 
 
 export async function resetAttempt(idToken: string, id: string, attemptId: string): Promise<ActionResult> {
   return withUser(idToken, (user) => gradebook.resetAttempt(user, parse(Id, id), parse(Id, attemptId)));
+}
+
+/** Practice: let one student make one more attempt. */
+export async function grantExtraAttempt(idToken: string, id: string, attemptId: string): Promise<ActionResult> {
+  return withUser(idToken, (user) => gradebook.grantExtraAttempt(user, parse(Id, id), parse(Id, attemptId)));
 }
 
 /** Returns the student's new deadline. */

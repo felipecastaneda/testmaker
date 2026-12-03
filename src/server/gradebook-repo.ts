@@ -9,7 +9,7 @@ import { deleteScan } from "./scans-store";
 import type { AuthedUser } from "./auth";
 import { UserFacingError } from "./errors";
 import { MAX_TIME_LIMIT_MINUTES } from "@/lib/assignments";
-import type { GradebookAttempt, GradebookView } from "@/lib/gradebook";
+import { studentRows, type GradebookAttempt, type GradebookView } from "@/lib/gradebook";
 import { gradeAttempt, type AttemptGrade, type ManualGrade } from "@/lib/grading";
 import { isOpen, isTrueFalse, pointsOf } from "@/lib/question-utils";
 import type { QuestionData } from "@/lib/types";
@@ -25,13 +25,44 @@ export async function getGradebook(user: AuthedUser, id: string): Promise<Gradeb
   const { ref, canEdit } = await getAccessible(user, id);
   await finishExpiredAttempts(ref);
   const [snap, questions, attempts, classList] = await Promise.all([ref.get(), readQuestions(ref), ref.collection(ATTEMPTS).get(), readClassList(ref)]);
+  const firsts = attempts.docs.filter((d) => d.get("retry") !== true);
+  const assignment = toSummary(snap.id, snap.data()!, canEdit, {
+    started: firsts.length,
+    submitted: firsts.filter((d) => d.get("submittedAt")).length,
+  });
+  const extraOf = new Map(firsts.map((d) => [d.id, Number(d.get("extraAttempts")) || 0]));
+  const allAttempts = attempts.docs.map(
+    (d): GradebookAttempt => ({
+      id: d.id,
+      studentName: d.get("studentName"),
+      studentId: d.get("studentId"),
+      status: d.get("submittedAt") ? "submitted" : "in_progress",
+      startedAt: d.get("startedAt"),
+      submittedAt: d.get("submittedAt") ?? null,
+      submittedBy: d.get("submittedBy") ?? null,
+      deadline: d.get("deadline") ?? null,
+      extended: d.get("extended") === true,
+      answers: d.get("answers") ?? {},
+      grade: (d.get("grade") as AttemptGrade | undefined) ?? null,
+      focusLosses: d.get("focusLosses") ?? 0,
+      source: d.get("source") === "paper" ? "paper" : "online",
+      variant: d.get("variant") ?? null,
+      entry: d.get("entry") ?? null,
+      hasScan: !!d.get("scan"),
+      email: d.get("email") ?? null,
+      aiSuggestions: d.get("aiSuggestion") ?? {},
+      tries: Object.fromEntries(Object.entries((d.get("practice") ?? {}) as Record<string, { tries?: number }>).map(([k, v]) => [k, v?.tries ?? 0])),
+      attemptNumber: typeof d.get("attemptNumber") === "number" ? d.get("attemptNumber") : 1,
+      baseId: d.get("baseAttemptId") ?? d.id,
+      extraAttempts: extraOf.get(d.get("baseAttemptId") ?? d.id) ?? 0,
+    })
+  );
   return {
     classList: snap.get("delivery") === "paper" ? classList : [],
     aiGrading: canEdit && (await aiGradingEnabled(snap.get("orgId"))),
-    assignment: toSummary(snap.id, snap.data()!, canEdit, {
-      started: attempts.size,
-      submitted: attempts.docs.filter((d) => d.get("submittedAt")).length,
-    }),
+    assignment,
+    attempts: studentRows(allAttempts, assignment.attemptScoring),
+    allAttempts,
     questions: [...questions.values()].map((q) => ({
       id: q.id,
       question: q.question,
@@ -41,29 +72,6 @@ export async function getGradebook(user: AuthedUser, id: string): Promise<Gradeb
       accepted: q.accepted ?? [],
       ...(isOpen(q) ? { open: true, type: q.type, rubric: q.rubric ?? [] } : {}),
     })),
-    attempts: attempts.docs.map(
-      (d): GradebookAttempt => ({
-        id: d.id,
-        studentName: d.get("studentName"),
-        studentId: d.get("studentId"),
-        status: d.get("submittedAt") ? "submitted" : "in_progress",
-        startedAt: d.get("startedAt"),
-        submittedAt: d.get("submittedAt") ?? null,
-        submittedBy: d.get("submittedBy") ?? null,
-        deadline: d.get("deadline") ?? null,
-        extended: d.get("extended") === true,
-        answers: d.get("answers") ?? {},
-        grade: (d.get("grade") as AttemptGrade | undefined) ?? null,
-        focusLosses: d.get("focusLosses") ?? 0,
-        source: d.get("source") === "paper" ? "paper" : "online",
-        variant: d.get("variant") ?? null,
-        entry: d.get("entry") ?? null,
-        hasScan: !!d.get("scan"),
-        email: d.get("email") ?? null,
-        aiSuggestions: d.get("aiSuggestion") ?? {},
-        tries: Object.fromEntries(Object.entries((d.get("practice") ?? {}) as Record<string, { tries?: number }>).map(([k, v]) => [k, v?.tries ?? 0])),
-      })
-    ),
   };
 }
 
@@ -76,13 +84,35 @@ export async function setResultsReleased(user: AuthedUser, id: string, released:
 /**
  * Delete a student's attempt so they can start again (switched device, or someone else
  * used their ID). Their answers and grade are gone; their old link stops working.
+ * With several attempts (practice), every attempt of that student is deleted.
  */
 export async function resetAttempt(user: AuthedUser, id: string, attemptId: string): Promise<void> {
   const { ref } = await requireEditable(user, id);
-  const attemptRef = ref.collection(ATTEMPTS).doc(attemptId);
-  if (!(await attemptRef.get()).exists) throw new UserFacingError(ATTEMPT_NOT_FOUND);
-  await attemptRef.delete();
-  await deleteScan(id, attemptId); // paper attempts may have a scanned sheet
+  const snap = await ref.collection(ATTEMPTS).doc(attemptId).get();
+  if (!snap.exists) throw new UserFacingError(ATTEMPT_NOT_FOUND);
+  const baseId: string = snap.get("baseAttemptId") ?? attemptId;
+  const retries = await ref.collection(ATTEMPTS).where("baseAttemptId", "==", baseId).get();
+  const batch = adminDb().batch();
+  retries.docs.forEach((d) => batch.delete(d.ref));
+  batch.delete(ref.collection(ATTEMPTS).doc(baseId));
+  await batch.commit();
+  await deleteScan(id, baseId); // paper attempts may have a scanned sheet
+}
+
+/**
+ * "Give another attempt" (practice): one more try for this student, without deleting anything.
+ * Stored on their first attempt; it adds to the assignment's number of attempts.
+ */
+export async function grantExtraAttempt(user: AuthedUser, id: string, attemptId: string): Promise<void> {
+  const { ref, snap } = await requireEditable(user, id);
+  if (snap.get("mode") !== "practice" || snap.get("delivery") === "paper") {
+    throw new UserFacingError("Only practice assignments allow more than one attempt.");
+  }
+  if (snap.get("maxAttempts") === null) throw new UserFacingError("This practice already allows unlimited attempts.");
+  const attempt = await ref.collection(ATTEMPTS).doc(attemptId).get();
+  if (!attempt.exists) throw new UserFacingError(ATTEMPT_NOT_FOUND);
+  const baseRef = ref.collection(ATTEMPTS).doc(attempt.get("baseAttemptId") ?? attemptId);
+  await baseRef.update({ extraAttempts: FieldValue.increment(1), updatedAt: new Date().toISOString() });
 }
 
 /**

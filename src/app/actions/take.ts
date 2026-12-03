@@ -102,3 +102,8 @@ export async function checkExamAnswer(token: string, questionId: string, option:
 export async function revealExamAnswer(token: string, questionId: string): Promise<ActionResult<PracticeFeedback>> {
   return run(() => repo.revealAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId)));
 }
+
+/** Practice with several attempts: start the next one ("Try again"). Returns its new token. */
+export async function startNextExamAttempt(token: string): Promise<ActionResult<JoinResult>> {
+  return run(async () => repo.startNextAttempt(Token.parse(token), (await headers()).get('user-agent') ?? ''));
+}

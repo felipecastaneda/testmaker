@@ -1,4 +1,5 @@
 import type { AssignmentMode } from "./practice";
+import type { AttemptScoring } from "./attempts";
 import type { StudentIdentity, StudentSso } from "./student-identity";
 /** Choice questions are graded automatically; open ones (written answers) by the professor, with a rubric. */
 export type QuestionType = "multiple_choice" | "true_false" | "short_answer" | "essay";
@@ -215,6 +216,10 @@ export interface AssignmentOptions {
   title: string;
   /** Exam (nothing revealed early) or practice (check each answer, retry, see explanations). */
   mode: AssignmentMode;
+  /** Practice only: attempts per student (null = unlimited). Exams always allow 1. */
+  maxAttempts: number | null;
+  /** Practice only: which attempt's score counts. */
+  attemptScoring: AttemptScoring;
   /** ISO times; null = no automatic opening/closing. */
   opensAt: string | null;
   closesAt: string | null;

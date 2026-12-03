@@ -34,6 +34,8 @@ export function AssignDialog({ open, onOpenChange, testId, testName, courseId, q
   const initial: AssignmentOptions = {
     title: testName,
     mode: "exam",
+    maxAttempts: 1,
+    attemptScoring: "highest",
     opensAt: null,
     closesAt: null,
     timeLimitMinutes: defaults?.timeLimitMinutes ?? null,

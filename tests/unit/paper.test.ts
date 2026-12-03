@@ -181,11 +181,15 @@ describe("paper gradebook CSV", () => {
       email: null,
       tries: {},
       aiSuggestions: {},
+      attemptNumber: 1,
+      baseId: "x",
+      extraAttempts: 0,
     };
     const csv = gradebookCsv({
       assignment: { delivery: "paper" } as AssignmentSummary,
       questions: keys.map((k) => ({ id: k.id, question: k.question, correctAnswer: k.correctAnswer, options: [], points: 1, accepted: [] })),
       attempts: [attempt],
+      allAttempts: [attempt],
       classList: [],
       aiGrading: false,
     });
