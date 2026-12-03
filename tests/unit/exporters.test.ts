@@ -140,3 +140,49 @@ describe("open questions in exports", () => {
     expect(aiken).toContain("Powerhouse?");
   });
 });
+
+describe("question images in exports", () => {
+  const image = { id: "img-12345678", path: "question-images/t1/img-12345678.png", url: "https://firebasestorage.googleapis.com/v0/b/b/o/x.png?alt=media&token=t", contentType: "image/png", width: 800, height: 400, alt: "Cell <diagram>" };
+  const withImage = { id: "q1", question: "Which part is B?", correctAnswer: "Nucleus", distractors: ["Wall"], image };
+  const legacy = { id: "q2", question: "Old one", correctAnswer: "A", distractors: ["B"], imageUrl: "https://example.com/old.png" };
+
+  it("prints the image (escaped) and notes it in the key", async () => {
+    const { buildVariants, toPrintableHtml, toPlainText } = await import("@/lib/exporters");
+    const html = toPrintableHtml("T", buildVariants([withImage, legacy], 1));
+    expect(html).toContain('<img class="qimg" src="https://firebasestorage.googleapis.com/v0/b/b/o/x.png?alt=media&amp;token=t" alt="Cell &lt;diagram&gt;">');
+    expect(html).toContain('alt="Image for question 2"');
+    expect(html).toContain("[Image: Cell &lt;diagram&gt;]");
+    expect(toPlainText("T", buildVariants([withImage], 1))).toContain("Which part is B? [Image: Cell <diagram>]");
+  });
+
+  it("embeds pictures in Word, or notes them when they couldn't be loaded", async () => {
+    const { buildDocxDocumentXml, buildVariants, docxExtent } = await import("@/lib/exporters");
+    const variants = buildVariants([withImage], 1);
+    const extent = docxExtent(800, 400);
+    expect(extent.cx).toBeLessThanOrEqual(6 * 914400);
+    expect(extent.cx / extent.cy).toBeCloseTo(2);
+    const embedded = buildDocxDocumentXml("T", variants, new Map([[image.url, { rId: "rIdImg1", file: "image1.png", ...extent }]]));
+    expect(embedded).toContain('<a:blip r:embed="rIdImg1"/>');
+    expect(embedded).toContain('descr="Cell &lt;diagram&gt;"');
+    expect(buildDocxDocumentXml("T", variants)).toContain("[Image: Cell &lt;diagram&gt;]");
+  });
+
+  it("links the image in GIFT as HTML", async () => {
+    const { toGift } = await import("@/lib/exporters");
+    const gift = toGift("T", [withImage]);
+    expect(gift).toContain(String.raw`::Q1::[html]Which part is B?<br><img src\="https\://firebasestorage.googleapis.com`);
+  });
+});
+
+describe("question image checks", () => {
+  it("accepts only server-made images (our paths and links)", async () => {
+    const { isQuestionImage, questionImage } = await import("@/lib/question-images");
+    const good = { id: "abcdef12-3456", path: "question-images/t/abcdef12-3456.png", url: "https://store/x", contentType: "image/png", width: 10, height: 10, alt: "" };
+    expect(isQuestionImage(good, ["question-images/"], ["https://store/"])).toBe(true);
+    expect(isQuestionImage({ ...good, url: "https://evil.example/x" }, ["question-images/"], ["https://store/"])).toBe(false);
+    expect(isQuestionImage({ ...good, path: "question-images/../secret" }, ["question-images/"], ["https://store/"])).toBe(false);
+    expect(isQuestionImage({ ...good, contentType: "image/svg+xml" }, ["question-images/"], ["https://store/"])).toBe(false);
+    expect(questionImage({ imageUrl: "https://old" })).toEqual({ url: "https://old", alt: "" });
+    expect(questionImage({})).toBeNull();
+  });
+});

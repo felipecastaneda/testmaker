@@ -3,10 +3,12 @@ import { FieldValue, type DocumentReference, type Firestore } from "firebase-adm
 import { adminDb } from "./admin";
 import type { AuthedUser } from "./auth";
 import { UserFacingError } from "./errors";
+import { deleteTestImages, saveTestImage } from "./images-store";
 import { requireCourseAccess } from "./workspace";
 import type {
   CourseAccessNeed,
   QuestionData,
+  QuestionImage,
   SaveMode,
   SaveTestOutcome,
   StoredTest,
@@ -54,6 +56,7 @@ function toStored(q: QuestionData, position: number): StoredQuestion {
     explanation: q.explanation,
     sourceQuote: q.sourceQuote,
     imageUrl: q.imageUrl,
+    image: q.image,
     sourceModel: q.sourceModel,
     points: q.points,
     tags: q.tags?.length ? q.tags : undefined,
@@ -259,6 +262,10 @@ export async function updateQuestion(user: AuthedUser, testId: string, question:
   const qRef = ref.collection(QUESTIONS).doc(safeQuestionId(question.id, 0));
   const existing = await qRef.get();
   if (!existing.exists) throw new UserFacingError("That question no longer exists.");
+  // A new image must have been uploaded to this test (its old one may be kept as is).
+  if (question.image && question.image.path !== existing.get("image.path") && !question.image.path.startsWith(`question-images/${ref.id}/`)) {
+    throw new UserFacingError("That image belongs to another test. Add it again here.");
+  }
   // set() (not merge) so cleared optional fields such as imageUrl are actually removed.
   await qRef.set(toStored(question, existing.get("position")));
   await ref.update({ updatedAt: new Date().toISOString() });
@@ -315,6 +322,7 @@ export async function countTestsInCourse(courseId: string): Promise<number> {
 export async function deleteTest(user: AuthedUser, testId: string): Promise<void> {
   const ref = await getTestRef(user, testId, "edit");
   await adminDb().recursiveDelete(ref);
+  await deleteTestImages(ref.id);
 }
 
 // ---------------------------------------------------------------------------
@@ -403,4 +411,15 @@ export async function migrateLegacyTests(
 
   await marker.set({ done: true, ownerId, migrated, at: new Date().toISOString() });
   return migrated;
+}
+
+/** Upload an image for a question in this test (the question is saved separately, with the returned image). */
+export async function uploadQuestionImage(
+  user: AuthedUser,
+  testId: string,
+  bytes: Buffer,
+  size: { width: number; height: number }
+): Promise<QuestionImage> {
+  const ref = await getTestRef(user, testId, "edit");
+  return saveTestImage(ref.id, bytes, size);
 }

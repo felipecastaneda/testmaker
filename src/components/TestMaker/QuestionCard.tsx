@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
-import { Check, Edit2, Loader2, Plus, Quote, Tag, Trash2, X, Lightbulb } from "lucide-react";
+import { Check, Edit2, ImagePlus, Loader2, Plus, Quote, Tag, Trash2, X, Lightbulb } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
@@ -21,7 +21,9 @@ import {
   rubricTotal,
   withRubricPoints,
 } from "@/lib/question-utils";
-import type { QuestionData } from "@/lib/types";
+import { altOr, questionImage } from "@/lib/question-images";
+import { imageFrom } from "@/lib/image-upload";
+import type { QuestionData, QuestionImage } from "@/lib/types";
 
 export type ViewMode = "author" | "student";
 
@@ -38,6 +40,8 @@ interface QuestionCardProps {
   /** Returns an error message, or null on success. */
   onSave: (updated: QuestionData) => Promise<string | null>;
   onDelete: () => void;
+  /** Uploads an image for this test's questions; missing when the test isn't saved yet. Throws with a message. */
+  onUploadImage?: (file: File) => Promise<QuestionImage>;
 }
 
 const DIFFICULTY_BADGE: Record<string, string> = {
@@ -73,12 +77,14 @@ function validate(draft: QuestionData): string | null {
   return null;
 }
 
-export function QuestionCard({ question: q, index, mode, options, selected, submitted, onSelect, onSave, onDelete }: QuestionCardProps) {
+export function QuestionCard({ question: q, index, mode, options, selected, submitted, onSelect, onSave, onDelete, onUploadImage }: QuestionCardProps) {
   const [draft, setDraft] = useState<QuestionData | null>(null);
   // Tags are typed as comma-separated text and cleaned on save.
   const [tagsText, setTagsText] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  // An image upload in progress: saving now would keep the old image.
+  const [uploading, setUploading] = useState(false);
   const isEditing = draft !== null && mode === "author";
   const model = getModelOption(q.sourceModel);
   const tf = isTrueFalse(q);
@@ -173,7 +179,7 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
             <div className="flex gap-1 shrink-0 self-end sm:self-start">
               {isEditing ? (
                 <>
-                  <Button variant="ghost" size="icon" onClick={save} disabled={saving} aria-label="Save changes" className="text-emerald-600 hover:bg-emerald-50">
+                  <Button variant="ghost" size="icon" onClick={save} disabled={saving || uploading} aria-label="Save changes" className="text-emerald-600 hover:bg-emerald-50">
                     {saving ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
                   </Button>
                   <Button variant="ghost" size="icon" onClick={() => setDraft(null)} disabled={saving} aria-label="Cancel editing" className="text-slate-400 hover:bg-slate-100">
@@ -192,24 +198,16 @@ export function QuestionCard({ question: q, index, mode, options, selected, subm
           )}
         </div>
 
-        {q.imageUrl && (
-          <div className="mt-6 rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white p-2 relative">
-            <div className="relative aspect-video w-full">
-              {/* Legacy images come from arbitrary hosts, so next/image's allow-list doesn't fit. */}
+        {isEditing ? (
+          <ImageEditor draft={draft} index={index} onChange={setDraft} onUpload={onUploadImage} onBusy={setUploading} />
+        ) : (
+          questionImage(q) && (
+            <div className="mt-6 rounded-2xl overflow-hidden border border-slate-200 shadow-sm bg-white p-2" data-testid="question-image">
+              {/* Private Storage links (and legacy hosts): next/image's allow-list doesn't fit. */}
               {/* eslint-disable-next-line @next/next/no-img-element */}
-              <img src={q.imageUrl} alt={`Diagram for question ${index + 1}`} className="object-contain w-full h-full rounded-xl" />
+              <img src={questionImage(q)!.url} alt={altOr(questionImage(q)!, index + 1)} className="mx-auto max-h-96 object-contain rounded-xl" />
             </div>
-            {isEditing && draft.imageUrl && (
-              <Button
-                variant="destructive"
-                size="sm"
-                className="absolute top-4 right-4 rounded-full shadow-lg"
-                onClick={() => setDraft({ ...draft, imageUrl: undefined })}
-              >
-                <X className="h-4 w-4 mr-1" /> Remove image on save
-              </Button>
-            )}
-          </div>
+          )
         )}
       </CardHeader>
 
@@ -515,6 +513,118 @@ function OpenView({
           ) : null}
           {mode === "student" && <p className="text-xs text-muted-foreground">Compare your answer with the model answer: written answers aren&apos;t scored automatically.</p>}
         </div>
+      )}
+    </div>
+  );
+}
+
+/** Editing a question's image: add (choose, paste or drop), replace, remove, describe. */
+function ImageEditor({
+  draft,
+  index,
+  onChange,
+  onUpload,
+  onBusy,
+}: {
+  draft: QuestionData;
+  index: number;
+  onChange: (q: QuestionData) => void;
+  onUpload?: (file: File) => Promise<QuestionImage>;
+  /** Tells the card an upload is running, so it can hold off saving. */
+  onBusy?: (busy: boolean) => void;
+}) {
+  const [busy, setBusyState] = useState(false);
+  const setBusy = (b: boolean) => {
+    setBusyState(b);
+    onBusy?.(b);
+  };
+  const [error, setError] = useState<string | null>(null);
+  const [over, setOver] = useState(false);
+  const shown = questionImage(draft);
+
+  const upload = async (file: File | null) => {
+    if (!file || !onUpload) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const image = await onUpload(file);
+      // Keep a description the professor already wrote; drop the legacy link.
+      onChange({ ...draft, imageUrl: undefined, image: { ...image, alt: draft.image?.alt ?? "" } });
+    } catch (e) {
+      setError((e as Error).message || "Couldn't add that image.");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div
+      className={`mt-6 rounded-2xl border-2 border-dashed p-3 space-y-3 ${over ? "border-primary bg-primary/5" : "border-slate-200 bg-white"}`}
+      onPaste={(e) => {
+        const file = imageFrom(e.clipboardData?.items);
+        if (file) {
+          e.preventDefault();
+          void upload(file);
+        }
+      }}
+      onDragOver={(e) => {
+        e.preventDefault();
+        setOver(true);
+      }}
+      onDragLeave={() => setOver(false)}
+      onDrop={(e) => {
+        e.preventDefault();
+        setOver(false);
+        void upload(imageFrom(e.dataTransfer?.files));
+      }}
+      data-testid="image-editor"
+    >
+      {shown ? (
+        // eslint-disable-next-line @next/next/no-img-element -- private Storage link
+        <img src={shown.url} alt={altOr(shown, index + 1)} className="mx-auto max-h-72 object-contain rounded-xl" />
+      ) : (
+        <p className="text-xs text-muted-foreground text-center">
+          {onUpload ? "Add a diagram, chart or photo: choose a file, or paste or drop an image here." : "Save the test first to add an image."}
+        </p>
+      )}
+      <div className="flex flex-wrap items-center justify-center gap-2">
+        {onUpload && (
+          <label className={`inline-flex items-center gap-1.5 rounded-full border border-slate-200 px-3 py-1.5 text-xs font-medium ${busy ? "opacity-50" : "cursor-pointer hover:bg-slate-50"}`}>
+            {busy ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <ImagePlus className="h-3.5 w-3.5" />}
+            {shown ? "Replace image" : "Add image"}
+            <input
+              type="file"
+              accept="image/png,image/jpeg,image/webp,image/gif"
+              className="sr-only"
+              aria-label={shown ? "Replace image" : "Add image"}
+              disabled={busy}
+              onChange={(e) => {
+                void upload(e.target.files?.[0] ?? null);
+                e.target.value = "";
+              }}
+            />
+          </label>
+        )}
+        {shown && (
+          <Button variant="ghost" size="sm" className="text-xs text-slate-500 hover:text-rose-600" onClick={() => onChange({ ...draft, image: undefined, imageUrl: undefined })}>
+            <X className="h-3.5 w-3.5 mr-1" /> Remove image
+          </Button>
+        )}
+      </div>
+      {draft.image && (
+        <Input
+          aria-label="Image description"
+          value={draft.image.alt}
+          maxLength={300}
+          placeholder={`Describe the image for screen readers (e.g. "Plant cell with parts A–D labelled")`}
+          onChange={(e) => onChange({ ...draft, image: { ...draft.image!, alt: e.target.value } })}
+          className="bg-white text-xs"
+        />
+      )}
+      {error && (
+        <p className="text-xs text-rose-600" role="alert">
+          {error}
+        </p>
       )}
     </div>
   );
