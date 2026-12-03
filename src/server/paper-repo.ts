@@ -4,7 +4,7 @@ import { deleteScan, MAX_SCAN_BYTES, readScan, saveScan } from "./scans-store";
 import { attemptIdFor, readQuestions } from "./attempts-repo";
 import type { AuthedUser } from "./auth";
 import { UserFacingError } from "./errors";
-import { cleanName, gradeAttempt, studentKeyOf } from "@/lib/grading";
+import { cleanName, gradeAttempt, studentKeyOf, type ManualGrade } from "@/lib/grading";
 import type { DocumentReference } from "firebase-admin/firestore";
 import {
   lettersToAnswers,
@@ -139,7 +139,9 @@ export async function savePaperAnswers(
   }
 
   const answers = lettersToAnswers(variant, input.letters);
-  const grade = gradeAttempt(stored, answers);
+  // Hand grades for written questions survive a re-entry or re-scan of the choice answers.
+  const manual = (existing.get("manual") ?? {}) as Record<string, ManualGrade>;
+  const grade = gradeAttempt(stored, answers, manual);
   const now = new Date().toISOString();
   // Keep a name typed earlier when this entry has none (e.g. a re-entry by ID only).
   const studentName =
@@ -173,6 +175,7 @@ export async function savePaperAnswers(
     submittedBy: "teacher",
     deadline: null,
     answers,
+    ...(Object.keys(manual).length ? { manual } : {}),
     grade,
     focusLosses: 0,
     enteredBy: user.uid,

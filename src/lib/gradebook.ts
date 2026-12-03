@@ -1,7 +1,7 @@
 import type { AttemptGrade } from "./grading";
 import { percentage } from "./grading";
 import type { ClassListEntry } from "./paper";
-import type { AssignmentSummary } from "./types";
+import type { AssignmentSummary, QuestionType, RubricCriterion } from "./types";
 
 /** A question as the professor sees it in the gradebook (includes the key). */
 export interface GradebookQuestion {
@@ -13,6 +13,10 @@ export interface GradebookQuestion {
   points: number;
   /** Regrade: extra options counted as correct, or ["*"] for full credit. */
   accepted: string[];
+  /** Written-answer question (correctAnswer is the model answer; no options). */
+  open?: boolean;
+  type?: QuestionType;
+  rubric?: RubricCriterion[];
 }
 
 export interface GradebookAttempt {
@@ -114,6 +118,7 @@ export function gradebookCsv(view: GradebookView): string {
   // Signed-in students: their verified email, right after the ID.
   const withEmail = view.assignment.identity === "google" || view.assignment.identity === "sso";
   const withTries = view.assignment.mode === "practice";
+  const withPending = view.questions.some((q) => q.open);
   const header = [
     "Name",
     "Student ID",
@@ -125,6 +130,7 @@ export function gradebookCsv(view: GradebookView): string {
     "Score",
     "Possible",
     "Percent",
+    ...(withPending ? ["To grade"] : []),
     "Left page",
     ...(withTries ? ["Tries"] : []),
     ...view.questions.map((_, i) => `Q${i + 1}`),
@@ -144,6 +150,7 @@ export function gradebookCsv(view: GradebookView): string {
         g ? g.earned : null,
         g ? g.possible : null,
         g ? percentage(g.earned, g.possible) : null,
+        ...(withPending ? [g ? (g.pending ?? 0) : null] : []),
         a.focusLosses,
         ...(withTries ? [Object.values(a.tries).reduce((s, n) => s + n, 0)] : []),
         ...view.questions.map((q) => (g ? (g.perQuestion[q.id]?.points ?? 0) : null)),
@@ -154,7 +161,19 @@ export function gradebookCsv(view: GradebookView): string {
 
 /** Paper exams: version and how the answers were entered instead of times and page leaves. */
 function paperCsv(view: GradebookView): string {
-  const header = ["Name", "Student ID", "Version", "Entered", "Saved", "Score", "Possible", "Percent", ...view.questions.map((_, i) => `Q${i + 1}`)];
+  const withPending = view.questions.some((q) => q.open);
+  const header = [
+    "Name",
+    "Student ID",
+    "Version",
+    "Entered",
+    "Saved",
+    "Score",
+    "Possible",
+    "Percent",
+    ...(withPending ? ["To grade"] : []),
+    ...view.questions.map((_, i) => `Q${i + 1}`),
+  ];
   const rows = [...view.attempts]
     .sort((a, b) => a.studentName.localeCompare(b.studentName) || a.studentId.localeCompare(b.studentId))
     .map((a) => {
@@ -168,6 +187,7 @@ function paperCsv(view: GradebookView): string {
         g ? g.earned : null,
         g ? g.possible : null,
         g ? percentage(g.earned, g.possible) : null,
+        ...(withPending ? [g ? (g.pending ?? 0) : null] : []),
         ...view.questions.map((q) => (g ? (g.perQuestion[q.id]?.points ?? 0) : null)),
       ];
     });

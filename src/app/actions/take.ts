@@ -80,7 +80,7 @@ export async function getExam(token: string): Promise<ActionResult<StudentExamVi
 
 export async function saveExamAnswer(token: string, questionId: string, option: string | null): Promise<ActionResult> {
   return run(() =>
-    repo.saveAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId), z.string().max(2_000).nullable().parse(option))
+    repo.saveAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId), z.string().max(5_000).nullable().parse(option))
   );
 }
 
@@ -95,7 +95,7 @@ export async function recordFocusLoss(token: string): Promise<ActionResult> {
 
 /** Practice mode: check one answer (the first try is graded; retries until it's right). */
 export async function checkExamAnswer(token: string, questionId: string, option: string): Promise<ActionResult<PracticeFeedback>> {
-  return run(() => repo.checkAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId), z.string().min(1).max(2_000).parse(option)));
+  return run(() => repo.checkAnswer(Token.parse(token), z.string().min(1).max(200).parse(questionId), z.string().min(1).max(5_000).parse(option)));
 }
 
 /** Practice mode: after a wrong try, show the answer and end the question. */

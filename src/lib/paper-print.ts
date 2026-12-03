@@ -1,6 +1,6 @@
-import { escapeHtml, type TestVariant } from "./exporters";
+import { escapeHtml, openLabel, rubricText, writingLineCount, type TestVariant } from "./exporters";
 import { answerSheetSvg, sheetCodeBits } from "./paper-sheet";
-import { formatPoints, optionLetter, pointsOf, totalPoints } from "./question-utils";
+import { formatPoints, isOpen, optionLetter, pointsOf, totalPoints } from "./question-utils";
 import type { PaperOptions } from "./types";
 
 export interface PaperPrintInput {
@@ -33,7 +33,11 @@ export function paperPrintHtml(input: PaperPrintInput): string {
         .map(
           ({ question, options }, i) => `<section class="q">
             <p class="stem"><strong>${i + 1}.</strong> ${escapeHtml(question.question)} <span class="pts">(${formatPoints(pointsOf(question))})</span></p>
-            <ol type="A">${options.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ol>
+            ${
+              isOpen(question)
+                ? `<p class="write">Write your answer here (not on the answer sheet):</p><div class="lines">${'<div class="line"></div>'.repeat(writingLineCount(question))}</div>`
+                : `<ol type="A">${options.map((o) => `<li>${escapeHtml(o)}</li>`).join("")}</ol>`
+            }
           </section>`
         )
         .join("");
@@ -63,7 +67,11 @@ export function paperPrintHtml(input: PaperPrintInput): string {
   if (input.keys) {
     for (const v of variants) {
       const rows = v.questions
-        .map(({ question, correctIndex }, i) => `<li><span class="n">${i + 1}.</span> <strong>${optionLetter(correctIndex)}</strong> <span class="pts">${formatPoints(pointsOf(question))}</span></li>`)
+        .map(({ question, correctIndex }, i) =>
+          isOpen(question)
+            ? `<li class="open"><span class="n">${i + 1}.</span> <em>${openLabel(question)}, graded by hand</em> <span class="pts">${formatPoints(pointsOf(question))}</span><br><small>${escapeHtml(question.correctAnswer)}${question.rubric?.length ? ` · Rubric: ${escapeHtml(rubricText(question))}` : ""}</small></li>`
+            : `<li><span class="n">${i + 1}.</span> <strong>${optionLetter(correctIndex)}</strong> <span class="pts">${formatPoints(pointsOf(question))}</span></li>`
+        )
         .join("");
       pages.push(`<div class="key" style="page: v${v.label}" data-version="${v.label}">
         <h2>Answer key — ${escapeHtml(input.title)}${many ? ` · Version ${v.label}` : ""}</h2>
@@ -96,6 +104,10 @@ export function paperPrintHtml(input: PaperPrintInput): string {
       .keylist { list-style: none; padding: 0; columns: 4; font-size: 11pt; }
       .keylist li { margin: 2px 0; break-inside: avoid; }
       .keylist .n { display: inline-block; width: 2.4em; text-align: right; color: #475569; }
+      .keylist li.open { column-span: all; margin: 6px 0; }
+      .write { font-size: 9pt; color: #475569; margin: 2px 0 0 26px; }
+      .lines { margin: 2px 0 0 26px; }
+      .line { border-bottom: 1px solid #94a3b8; height: 26px; }
       /* The sheet is a fixed-size drawing, centred on whatever paper the printer uses. */
       .sheet-page { height: 100vh; display: flex; align-items: center; justify-content: center; }
       .sheet { width: 190mm; height: 255mm; display: block; }

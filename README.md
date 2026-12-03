@@ -136,8 +136,8 @@ production data or spends API credits. First run: `npx playwright install chromi
   missing rubric becomes "Matches the model answer"). *Edit & review* edits the model answer and
   rubric; *Take test* gives a text box and shows the model answer after submitting (not scored).
   Print/Word leave writing lines and put the model answer and rubric in the key; GIFT exports
-  them as Moodle essays; Aiken (multiple choice only) leaves them out. They can't be assigned as
-  exams yet: grading them comes in step 5, part 3.
+  them as Moodle essays; Aiken (multiple choice only) leaves them out. They're assigned in
+  exams like any other question (see *Grading written answers*).
 - **Points and tags**: every question is worth points (default 1; new questions get the
   course's *Default points per question* setting) and has topic tags (the AI suggests 1–3;
   edit them freely). The review header shows the total, *Take test* scores by points, and
@@ -181,6 +181,18 @@ production data or spends API credits. First run: `npx playwright install chromi
   for their ID). **Requires upgrading the project to Identity Platform** (paid beyond 50 SSO
   users a month); until then saving shows a warning. The Auth emulator can't register
   providers, so tests skip that step but sign in through the emulator's pop-up.
+- **Grading written answers** (gradebook → *Grade written answers (N)*): one question at a time
+  across students, names hidden by default (*Show names*), only ungraded answers by default. Each
+  rubric line gets 0 up to its points (*Full* fills it in), plus an optional comment for the
+  student; *Give 0 to blank answers* handles empty ones (never paper). Grades are stored per
+  attempt as `manual[qid] = { criteria, points, comment, gradedBy, gradedAt }` and folded into the
+  score by `gradeAttempt`; until then the question is *pending* (`grade.pending`): the gradebook
+  shows "N to grade", the CSV a *To grade* column, and students "Your professor is still grading".
+  Students then see rubric points and the comment. Online, answers autosave as students type; in
+  practice mode *Check* saves the answer and shows the model answer. On paper, written questions
+  have no bubbles ("write in booklet"), booklets get writing lines, typed answers skip them, and
+  hand grades survive re-entering or re-scanning the sheet. Item analysis uses the share of points
+  on graded answers; KR-20 counts choice questions only.
 - **Item analysis** (gradebook → *Questions*, online and paper exams; `src/lib/item-analysis.ts`):
   per question, **difficulty** (share right), **discrimination** (top 27% minus bottom 27% of
   total scores) and how many chose each option (overall, top and bottom groups), plus the exam's

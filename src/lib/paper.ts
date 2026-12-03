@@ -1,5 +1,5 @@
 import { buildVariants, type TestVariant } from "./exporters";
-import { isTrueFalse, optionLetter } from "./question-utils";
+import { isOpen, isTrueFalse, optionLetter } from "./question-utils";
 import type { PaperIdCharset, PaperOptions, QuestionData } from "./types";
 
 /**
@@ -25,7 +25,7 @@ export function paperMaxQuestions(charset: PaperIdCharset): number {
 
 export const versionLabels = (count: number) => Array.from({ length: count }, (_, i) => optionLetter(i));
 
-export const optionCount = (q: QuestionData) => (isTrueFalse(q) ? 2 : 1 + q.distractors.length);
+export const optionCount = (q: QuestionData) => (isOpen(q) ? 0 : isTrueFalse(q) ? 2 : 1 + q.distractors.length);
 
 /** Why these questions can't go on an answer sheet, or null when they can. */
 export function paperProblem(questions: QuestionData[], charset: PaperIdCharset): string | null {
@@ -64,21 +64,30 @@ export function normalizePaperId(raw: string, options: Pick<PaperOptions, "idLen
   return { id };
 }
 
-/** One answer per question: an option index, or null for blank. */
+/** One answer per question: an option index, or null for blank (always null for written questions). */
 export type PaperLetters = (number | null)[];
 
+/** Written-answer questions have no bubbles: they're answered in the booklet and graded by hand. */
+const hasBubbles = (q: { options: string[] }) => q.options.length > 0;
+
 /**
- * Parse typed answers like "ABDCA -BC" (spaces ignored; "-", "." or "_" = blank).
- * Fewer answers than questions leaves the rest blank.
+ * Parse typed answers like "ABDCA -BC" (spaces ignored; "-", "." or "_" = blank), one letter per
+ * choice question in order; written questions are skipped. Fewer letters leaves the rest blank.
  */
 export function parseTypedAnswers(text: string, variant: TestVariant): { letters: PaperLetters } | { error: string } {
   const chars = [...text.toUpperCase().replace(/\s+/g, "")];
-  if (chars.length > variant.questions.length) {
-    return { error: `That's ${chars.length} answers; this exam has ${variant.questions.length} questions.` };
+  const choiceCount = variant.questions.filter(hasBubbles).length;
+  if (chars.length > choiceCount) {
+    return { error: `That's ${chars.length} answers; this exam has ${choiceCount} multiple-choice questions.` };
   }
   const letters: PaperLetters = [];
+  let next = 0;
   for (let i = 0; i < variant.questions.length; i++) {
-    const c = chars[i];
+    if (!hasBubbles(variant.questions[i])) {
+      letters.push(null);
+      continue;
+    }
+    const c = chars[next++];
     if (c === undefined || c === "-" || c === "." || c === "_") {
       letters.push(null);
       continue;
@@ -103,8 +112,12 @@ export function lettersToAnswers(variant: TestVariant, letters: PaperLetters): R
   return answers;
 }
 
-/** "AB-D…" from stored letters (for display). */
-export const lettersToText = (letters: PaperLetters) => letters.map((l) => (l === null ? "-" : optionLetter(l))).join("");
+/** "AB-D…" from stored letters (for display). With the version, written questions are left out, as when typing. */
+export const lettersToText = (letters: PaperLetters, variant?: TestVariant) =>
+  letters
+    .filter((_, i) => !variant || !variant.questions[i] || hasBubbles(variant.questions[i]))
+    .map((l) => (l === null ? "-" : optionLetter(l)))
+    .join("");
 
 /** A paper exam as a professor's browser gets it, for printing and previews. */
 export interface PaperExam {

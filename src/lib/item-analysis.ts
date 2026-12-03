@@ -75,15 +75,23 @@ export function analyzeItems(questions: GradebookQuestion[], attempts: Gradebook
   const { upper, lower } = n ? groups(done) : { upper: new Set<string>(), lower: new Set<string>() };
 
   const items = questions.map((q): ItemStats => {
-    const right = (a: GradebookAttempt) => a.grade!.perQuestion[q.id]?.correct === true;
-    const correct = done.filter(right).length;
-    const difficulty = n ? correct / n : null;
+    // Score on this question, 0–1: right/wrong for choice questions; for written answers the share of
+    // points given, counting only graded ones (a pending answer isn't a wrong one).
+    const score = (a: GradebookAttempt): number | null => {
+      const g = a.grade!.perQuestion[q.id];
+      if (!q.open) return g?.correct ? 1 : 0;
+      return g?.status === "graded" && q.points > 0 ? g.points / q.points : null;
+    };
+    const mean = (list: GradebookAttempt[]) => {
+      const scores = list.map(score).filter((s): s is number => s !== null);
+      return scores.length ? scores.reduce((s, x) => s + x, 0) / scores.length : null;
+    };
+    const difficulty = n ? mean(done) : null;
     const upperAttempts = done.filter((a) => upper.has(a.id));
     const lowerAttempts = done.filter((a) => lower.has(a.id));
-    const discrimination =
-      enough && upperAttempts.length && lowerAttempts.length
-        ? round2(upperAttempts.filter(right).length / upperAttempts.length - lowerAttempts.filter(right).length / lowerAttempts.length)
-        : null;
+    const upperMean = mean(upperAttempts);
+    const lowerMean = mean(lowerAttempts);
+    const discrimination = enough && upperMean !== null && lowerMean !== null ? round2(upperMean - lowerMean) : null;
 
     const choices = q.options.map((option) => ({
       option,
@@ -123,13 +131,15 @@ function examStats(questions: GradebookQuestion[], done: GradebookAttempt[]): Ex
 
   // KR-20 on right/wrong per question.
   let reliability: number | null = null;
-  const k = questions.length;
+  // KR-20 is for right/wrong items: choice questions only.
+  const choice = questions.filter((q) => !q.open);
+  const k = choice.length;
   if (n >= MIN_FOR_STATS && k >= 2) {
-    const totals = done.map((a) => questions.filter((q) => a.grade!.perQuestion[q.id]?.correct).length);
+    const totals = done.map((a) => choice.filter((q) => a.grade!.perQuestion[q.id]?.correct).length);
     const avg = totals.reduce((s, x) => s + x, 0) / n;
     const variance = totals.reduce((s, x) => s + (x - avg) ** 2, 0) / n;
     if (variance > 0) {
-      const pq = questions.reduce((s, q) => {
+      const pq = choice.reduce((s, q) => {
         const p = done.filter((a) => a.grade!.perQuestion[q.id]?.correct).length / n;
         return s + p * (1 - p);
       }, 0);

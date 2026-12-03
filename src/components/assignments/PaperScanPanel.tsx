@@ -127,7 +127,7 @@ export function PaperScanPanel({ assignment: a, exam, variants, onSaved }: Paper
             studentId: id.id,
             idDoubtful: id.doubtful || !id.id,
             name: "",
-            answersText: lettersToText(letters),
+            answersText: lettersToText(letters, variants[sheet.version ?? 0]),
             letters,
             flags: sheet.answers.map((m) => m.flag),
             reviewed: false,

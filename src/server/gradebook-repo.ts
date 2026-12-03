@@ -2,22 +2,22 @@ import "server-only";
 import { FieldValue } from "firebase-admin/firestore";
 import { adminDb } from "./admin";
 import { getAccessible, requireEditable, toSummary } from "./assignments-repo";
-import { finishExpiredAttempts, readQuestions } from "./attempts-repo";
+import { finishExpiredAttempts, readQuestions, type StoredQuestion } from "./attempts-repo";
 import { readClassList } from "./paper-repo";
 import { deleteScan } from "./scans-store";
 import type { AuthedUser } from "./auth";
 import { UserFacingError } from "./errors";
 import { MAX_TIME_LIMIT_MINUTES } from "@/lib/assignments";
 import type { GradebookAttempt, GradebookView } from "@/lib/gradebook";
-import { gradeAttempt, type AttemptGrade } from "@/lib/grading";
-import { isTrueFalse, pointsOf } from "@/lib/question-utils";
+import { gradeAttempt, type AttemptGrade, type ManualGrade } from "@/lib/grading";
+import { isOpen, isTrueFalse, pointsOf } from "@/lib/question-utils";
 import type { QuestionData } from "@/lib/types";
 
 const ATTEMPTS = "attempts";
 const QUESTIONS = "questions";
 const ATTEMPT_NOT_FOUND = "That student's attempt no longer exists. Refresh the gradebook.";
 
-const allOptions = (q: QuestionData) => (isTrueFalse(q) ? ["True", "False"] : [q.correctAnswer, ...q.distractors]);
+const allOptions = (q: QuestionData) => (isOpen(q) ? [] : isTrueFalse(q) ? ["True", "False"] : [q.correctAnswer, ...q.distractors]);
 
 /** Everything a professor needs to grade an assignment. Finishes attempts whose time is up first. */
 export async function getGradebook(user: AuthedUser, id: string): Promise<GradebookView> {
@@ -37,6 +37,7 @@ export async function getGradebook(user: AuthedUser, id: string): Promise<Gradeb
       options: allOptions(q),
       points: pointsOf(q),
       accepted: q.accepted ?? [],
+      ...(isOpen(q) ? { open: true, type: q.type, rubric: q.rubric ?? [] } : {}),
     })),
     attempts: attempts.docs.map(
       (d): GradebookAttempt => ({
@@ -133,7 +134,91 @@ export async function regradeQuestion(user: AuthedUser, id: string, questionId: 
   const writer = db.bulkWriter();
   for (const a of attempts.docs) {
     if (!a.get("submittedAt")) continue;
-    writer.update(a.ref, { grade: gradeAttempt(questions, a.get("answers") ?? {}) });
+    writer.update(a.ref, { grade: gradeAttempt(questions, a.get("answers") ?? {}, a.get("manual") ?? {}) });
   }
   await writer.close();
+}
+
+// ---------------------------------------------------------------------------
+// Grading written answers
+// ---------------------------------------------------------------------------
+
+async function openQuestion(ref: FirebaseFirestore.DocumentReference, questionId: string): Promise<StoredQuestion> {
+  const q = (await ref.collection(QUESTIONS).doc(questionId).get()).data() as StoredQuestion | undefined;
+  if (!q) throw new UserFacingError("That question isn't part of this assignment.");
+  if (!isOpen(q)) throw new UserFacingError("Only written answers are graded by hand.");
+  return q;
+}
+
+/** Recompute an attempt's grade with its manual grades (only once it's submitted). */
+function regraded(questions: StoredQuestion[], attempt: FirebaseFirestore.DocumentData, manual: Record<string, ManualGrade>) {
+  return attempt.submittedAt ? { grade: gradeAttempt(questions, attempt.answers ?? {}, manual) } : {};
+}
+
+/**
+ * Grade one written answer: points per rubric line (0 up to that line's points) and an optional
+ * comment for the student. Replaces any earlier grade for that answer.
+ */
+export async function gradeOpenAnswer(
+  user: AuthedUser,
+  id: string,
+  attemptId: string,
+  questionId: string,
+  criteria: Record<string, number>,
+  comment: string
+): Promise<AttemptGrade | null> {
+  const { ref } = await requireEditable(user, id);
+  const q = await openQuestion(ref, questionId);
+  const rubric = q.rubric ?? [];
+  const clean: Record<string, number> = {};
+  for (const c of rubric) {
+    const value = criteria[c.id] ?? 0;
+    if (!Number.isFinite(value) || value < 0 || value > c.points || Math.round(value * 2) !== value * 2) {
+      throw new UserFacingError(`"${c.description}" can get 0 to ${c.points} points, in halves.`);
+    }
+    clean[c.id] = value;
+  }
+  if (Object.keys(criteria).some((k) => !rubric.some((c) => c.id === k))) throw new UserFacingError("That rubric line isn't part of this question.");
+  const points = Object.values(clean).reduce((s, x) => s + x, 0);
+  const grade: ManualGrade = {
+    criteria: clean,
+    points,
+    ...(comment.trim() ? { comment: comment.trim().slice(0, 2_000) } : {}),
+    gradedBy: user.uid,
+    gradedAt: new Date().toISOString(),
+  };
+
+  const questions = [...(await readQuestions(ref)).values()];
+  const attemptRef = ref.collection(ATTEMPTS).doc(attemptId);
+  return adminDb().runTransaction(async (tx) => {
+    const snap = await tx.get(attemptRef);
+    if (!snap.exists) throw new UserFacingError(ATTEMPT_NOT_FOUND);
+    const attempt = snap.data()!;
+    const manual = { ...((attempt.manual ?? {}) as Record<string, ManualGrade>), [questionId]: grade };
+    const update = { manual, ...regraded(questions, attempt, manual), updatedAt: new Date().toISOString() };
+    tx.update(attemptRef, update);
+    return (update as { grade?: AttemptGrade }).grade ?? null;
+  });
+}
+
+/** Give 0 points to every submitted attempt that left this written question blank. Returns how many. */
+export async function zeroBlankAnswers(user: AuthedUser, id: string, questionId: string): Promise<number> {
+  const { ref } = await requireEditable(user, id);
+  await openQuestion(ref, questionId);
+  const questions = [...(await readQuestions(ref)).values()];
+  const attempts = await ref.collection(ATTEMPTS).get();
+  const writer = adminDb().bulkWriter();
+  let count = 0;
+  const now = new Date().toISOString();
+  for (const a of attempts.docs) {
+    const data = a.data();
+    const blank = !(typeof data.answers?.[questionId] === "string" && data.answers[questionId].trim());
+    // Paper answers are written on the sheet, not typed into TestMaker: never "blank" here.
+    if (!data.submittedAt || !blank || data.manual?.[questionId] || data.source === "paper") continue;
+    const manual = { ...((data.manual ?? {}) as Record<string, ManualGrade>), [questionId]: { criteria: {}, points: 0, gradedBy: user.uid, gradedAt: now } };
+    writer.update(a.ref, { manual, ...regraded(questions, data, manual), updatedAt: now });
+    count++;
+  }
+  await writer.close();
+  return count;
 }
