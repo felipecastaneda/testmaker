@@ -44,6 +44,8 @@ export interface QuestionData {
   imageUrl?: string;
   /** A diagram, chart or photo shown with the question. */
   image?: QuestionImage;
+  /** Only between generation and saving: the document figure this question is about (attached as its image once the test is saved). */
+  figure?: { id: string; alt: string };
   sourceModel?: string;
   /** Points this question is worth. Missing means 1. */
   points?: number;

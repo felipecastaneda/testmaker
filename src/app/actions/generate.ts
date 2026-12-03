@@ -5,6 +5,7 @@ import { z } from 'zod';
 import { AVAILABLE_MODELS, getModelOption } from '@/ai/models';
 import { normalizeGeneratedQuestions, type RawGeneratedQuestion } from '@/ai/normalize';
 import { MAX_CHUNK_CHARS, MAX_QUESTIONS_PER_BATCH } from '@/lib/generation';
+import { figureQuestionLimit, MAX_FIGURES_PER_BATCH } from '@/lib/figures';
 import { withRubricPoints } from '@/lib/question-utils';
 import type { ActionResult, QuestionData } from '@/lib/types';
 import { UserFacingError, withUser } from '@/server/action-result';
@@ -27,6 +28,18 @@ const BatchSchema = z.object({
   instructions: z.string().max(2_000).optional().default(''),
   /** The course the test is for; its settings apply. Defaults to the user's "My tests". */
   courseId: z.string().min(1).max(200).optional(),
+  /** Pictures from these pages (JPEG, base64), for questions about figures. */
+  figures: z
+    .array(
+      z.object({
+        id: z.string().regex(/^f\d{1,3}$/),
+        // JPEG only ("/9j/" is how a JPEG's first bytes look in base64).
+        base64: z.string().min(100).max(700_000).regex(/^\/9j\/[A-Za-z0-9+/=]+$/, 'Figures must be JPEG images.'),
+      })
+    )
+    .max(MAX_FIGURES_PER_BATCH)
+    .optional()
+    .default([]),
 });
 export type GenerateBatchInput = z.input<typeof BatchSchema>;
 
@@ -92,7 +105,7 @@ export async function generateQuestionBatch(
     let raw: RawGeneratedQuestion[];
     try {
       if (serverConfig.fakeAi) {
-        raw = fakeGenerate(req.chunk, req.count, req.questionTypes, req.model, instructions);
+        raw = fakeGenerate(req.chunk, req.count, req.questionTypes, req.model, instructions, req.figures.map((x) => x.id));
       } else {
         // Imported lazily so Genkit and the provider SDKs only load when actually needed.
         const { generateQuestionSetFlow } = await import('@/ai/flows/generate-question-set');
@@ -106,6 +119,8 @@ export async function generateQuestionBatch(
           allowShortAnswer: req.questionTypes.includes('short_answer'),
           allowEssay: req.questionTypes.includes('essay'),
           specialInstructions: instructions || undefined,
+          figures: req.figures.map((x) => ({ id: x.id, url: `data:image/jpeg;base64,${x.base64}` })),
+          maxFigureQuestions: figureQuestionLimit(req.count, req.figures.length),
         });
         raw = output.questions;
       }
@@ -120,6 +135,7 @@ export async function generateQuestionBatch(
       count: req.count,
       questionTypes: req.questionTypes,
       difficulty: req.difficulty,
+      figureIds: req.figures.map((x) => x.id),
     });
 
     // Only charge for what was actually produced.

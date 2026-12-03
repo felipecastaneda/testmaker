@@ -12,7 +12,9 @@ export function fakeGenerate(
   count: number,
   types: QuestionType[],
   model: string,
-  instructions?: string
+  instructions?: string,
+  /** Figures sent with the batch: the first question is about the first one. */
+  figureIds: string[] = []
 ): RawGeneratedQuestion[] {
   // Echo instructions so tests can see what reached the prompt.
   const note = instructions ? ` [Instructions: ${instructions.replace(/\s+/g, " ")}]` : "";
@@ -69,6 +71,7 @@ export function fakeGenerate(
       });
     }
   }
+  if (figureIds.length && out.length) out[0] = { ...out[0], figureId: figureIds[0], figureDescription: `Figure ${figureIds[0]} from the document` };
   return out;
 }
 

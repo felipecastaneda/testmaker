@@ -11,6 +11,8 @@ export interface RawGeneratedQuestion {
   difficulty?: string;
   tags?: string[];
   rubric?: { description?: string; points?: number }[];
+  figureId?: string;
+  figureDescription?: string;
 }
 
 export interface NormalizedQuestion {
@@ -24,6 +26,8 @@ export interface NormalizedQuestion {
   tags?: string[];
   /** Open questions; ids are added when the question is saved. */
   rubric?: { description: string; points: number }[];
+  /** About a document figure (its id from the request, and a description for screen readers). */
+  figure?: { id: string; alt: string };
 }
 
 /** The AI suggests at most this many tags per question. */
@@ -35,6 +39,8 @@ export interface NormalizeOptions {
   questionTypes: QuestionType[];
   difficulty: DifficultySetting;
   distractorsPerQuestion?: number;
+  /** Ids of the figures sent with this batch; other ids are ignored. */
+  figureIds?: string[];
 }
 
 const DIFFICULTIES: Difficulty[] = ["easy", "medium", "hard"];
@@ -50,10 +56,11 @@ function squash(text: string): string {
  */
 export function normalizeGeneratedQuestions(
   raw: RawGeneratedQuestion[],
-  { sourceText, count, questionTypes, difficulty, distractorsPerQuestion = 3 }: NormalizeOptions
+  { sourceText, count, questionTypes, difficulty, distractorsPerQuestion = 3, figureIds = [] }: NormalizeOptions
 ): NormalizedQuestion[] {
   const source = squash(sourceText);
   const result: NormalizedQuestion[] = [];
+  const usedFigures = new Set<string>();
 
   for (const item of raw) {
     const question = item.question?.trim();
@@ -103,6 +110,13 @@ export function normalizeGeneratedQuestions(
       sourceQuote: verifiedQuote,
       difficulty: difficulty === "mixed" ? itemDifficulty : difficulty,
       ...(rubric ? { rubric } : {}),
+      ...(() => {
+        // One question per figure, and only figures that were actually sent.
+        const id = item.figureId?.trim();
+        if (!id || !figureIds.includes(id) || usedFigures.has(id)) return {};
+        usedFigures.add(id);
+        return { figure: { id, alt: (item.figureDescription ?? "").replace(/\s+/g, " ").trim().slice(0, 300) } };
+      })(),
       ...(() => {
         const tags = normalizeTags(item.tags, MAX_AI_TAGS);
         return tags.length ? { tags } : {};

@@ -400,3 +400,143 @@ export async function extractPdfText(data: ArrayBuffer): Promise<string> {
     await doc.destroy();
   }
 }
+
+// ---------------------------------------------------------------------------
+// Figures (pictures) in PDFs and PowerPoint decks
+// ---------------------------------------------------------------------------
+
+/** A picture found in a document, before filtering: where it is and its pixels. */
+export interface RawFigure {
+  /** 1-based page or slide number. */
+  page: number;
+  /** Position on the page, top to bottom (for ordering). */
+  top: number;
+  /** Share of the page's area it covers (0–1; 0 when unknown, e.g. PPTX media). */
+  pageShare: number;
+  canvas: HTMLCanvasElement;
+}
+
+async function readZipBytes(buffer: ArrayBuffer, entry: ZipEntry): Promise<Uint8Array> {
+  const view = new DataView(buffer);
+  const nameLength = view.getUint16(entry.localHeaderOffset + 26, true);
+  const extraLength = view.getUint16(entry.localHeaderOffset + 28, true);
+  const start = entry.localHeaderOffset + 30 + nameLength + extraLength;
+  const data = new Uint8Array(buffer, start, entry.compressedSize);
+  if (entry.method === 0) return data.slice();
+  if (entry.method !== 8) throw new Error(`Unsupported compression in "${entry.name}".`);
+  const stream = new Blob([data]).stream().pipeThrough(new DecompressionStream("deflate-raw"));
+  return new Uint8Array(await new Response(stream).arrayBuffer());
+}
+
+const MEDIA_TYPES: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp" };
+
+async function blobToCanvas(blob: Blob): Promise<HTMLCanvasElement | null> {
+  try {
+    const bitmap = await createImageBitmap(blob);
+    const canvas = document.createElement("canvas");
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    canvas.getContext("2d")!.drawImage(bitmap, 0, 0);
+    bitmap.close();
+    return canvas;
+  } catch {
+    return null; // EMF/WMF and other formats browsers can't draw
+  }
+}
+
+/**
+ * Pictures placed on each slide (from the slide's own relationships, so logos on the master and
+ * layouts aren't included). Shapes and SmartArt drawn by PowerPoint aren't pictures.
+ */
+export async function extractPptxFigures(buffer: ArrayBuffer): Promise<RawFigure[]> {
+  const entries = readZipDirectory(buffer);
+  const slides = await pptxSlidePaths(buffer, entries);
+  const out: RawFigure[] = [];
+  for (const [i, path] of slides.entries()) {
+    const rels = await readRelationships(buffer, entries, path);
+    let order = 0;
+    for (const rel of rels.values()) {
+      if (!rel.type.endsWith("/image")) continue;
+      const ext = rel.path.split(".").pop()?.toLowerCase() ?? "";
+      const entry = entries.get(rel.path);
+      if (!entry || !MEDIA_TYPES[ext]) continue;
+      const canvas = await blobToCanvas(new Blob([await readZipBytes(buffer, entry)], { type: MEDIA_TYPES[ext] }));
+      if (canvas) out.push({ page: i + 1, top: order++, pageShare: 0, canvas });
+    }
+  }
+  return out;
+}
+
+type Matrix = [number, number, number, number, number, number];
+const multiply = (m: Matrix, n: Matrix): Matrix => [
+  m[0] * n[0] + m[2] * n[1],
+  m[1] * n[0] + m[3] * n[1],
+  m[0] * n[2] + m[2] * n[3],
+  m[1] * n[2] + m[3] * n[3],
+  m[0] * n[4] + m[2] * n[5] + m[4],
+  m[1] * n[4] + m[3] * n[5] + m[5],
+];
+const apply = (m: Matrix, x: number, y: number) => ({ x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5] });
+
+/** Page width (px) the PDF pages are drawn at to cut figures out. */
+const PDF_RENDER_WIDTH = 1400;
+
+/**
+ * Pictures drawn on each PDF page: the page is rendered once, and every embedded picture is cut
+ * out at the box where it's painted (its transform applied to the unit square).
+ */
+export async function extractPdfFigures(data: ArrayBuffer): Promise<RawFigure[]> {
+  const pdfjs = await loadPdfjs();
+  const doc = await pdfjs.getDocument({ data: new Uint8Array(data), enableXfa: false, verbosity: pdfjs.VerbosityLevel.ERRORS }).promise;
+  const out: RawFigure[] = [];
+  const { OPS } = pdfjs;
+  try {
+    for (let n = 1; n <= doc.numPages; n++) {
+      const page = await doc.getPage(n);
+      const base = page.getViewport({ scale: 1 });
+      const viewport = page.getViewport({ scale: PDF_RENDER_WIDTH / base.width });
+      const ops = await page.getOperatorList();
+      const boxes: { x: number; y: number; w: number; h: number }[] = [];
+      let ctm: Matrix = [1, 0, 0, 1, 0, 0];
+      const stack: Matrix[] = [];
+      for (let i = 0; i < ops.fnArray.length; i++) {
+        const fn = ops.fnArray[i];
+        const args = ops.argsArray[i];
+        if (fn === OPS.save) stack.push(ctm);
+        else if (fn === OPS.restore) ctm = stack.pop() ?? ctm;
+        else if (fn === OPS.transform) ctm = multiply(ctm, args as Matrix);
+        else if (fn === OPS.paintImageXObject || fn === OPS.paintInlineImageXObject || fn === OPS.paintImageXObjectRepeat) {
+          const device = multiply(viewport.transform as Matrix, ctm);
+          const corners = [apply(device, 0, 0), apply(device, 1, 0), apply(device, 0, 1), apply(device, 1, 1)];
+          const xs = corners.map((c) => c.x);
+          const ys = corners.map((c) => c.y);
+          const x = Math.max(0, Math.min(...xs));
+          const y = Math.max(0, Math.min(...ys));
+          const w = Math.min(viewport.width, Math.max(...xs)) - x;
+          const h = Math.min(viewport.height, Math.max(...ys)) - y;
+          if (w > 1 && h > 1) boxes.push({ x, y, w, h });
+        }
+      }
+      if (boxes.length) {
+        const pageCanvas = document.createElement("canvas");
+        pageCanvas.width = Math.round(viewport.width);
+        pageCanvas.height = Math.round(viewport.height);
+        const ctx = pageCanvas.getContext("2d")!;
+        ctx.fillStyle = "#fff";
+        ctx.fillRect(0, 0, pageCanvas.width, pageCanvas.height);
+        await page.render({ canvas: pageCanvas, canvasContext: ctx, viewport }).promise;
+        for (const b of boxes) {
+          const crop = document.createElement("canvas");
+          crop.width = Math.round(b.w);
+          crop.height = Math.round(b.h);
+          crop.getContext("2d")!.drawImage(pageCanvas, b.x, b.y, b.w, b.h, 0, 0, crop.width, crop.height);
+          out.push({ page: n, top: b.y, pageShare: (b.w * b.h) / (viewport.width * viewport.height), canvas: crop });
+        }
+      }
+      page.cleanup();
+    }
+  } finally {
+    await doc.destroy();
+  }
+  return out;
+}

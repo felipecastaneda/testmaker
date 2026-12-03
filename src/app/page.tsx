@@ -10,7 +10,7 @@ import { useAuth } from "@/components/auth/AuthProvider";
 import { useAccessGate } from "@/components/auth/AccessGate";
 import { generateQuestionBatch } from "@/app/actions/generate";
 import { updatePrefs } from "@/app/actions/settings";
-import { loadTest, saveTest } from "@/app/actions/tests";
+import { deleteQuestion, loadTest, saveTest, updateQuestion, uploadQuestionImage } from "@/app/actions/tests";
 import { Loader2, Sparkles, Rocket, CheckCircle2, Plus, Library, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Progress } from "@/components/ui/progress";
@@ -18,6 +18,7 @@ import { PlaceHolderImages } from "@/lib/placeholder-images";
 import { toast } from "@/hooks/use-toast";
 import { AVAILABLE_MODELS } from "@/ai/models";
 import { chunkDocument, dedupeQuestions, planBatches } from "@/lib/generation";
+import { assignFigures, limitFigureQuestions, type DocumentFigure } from "@/lib/figures";
 import { mapWithConcurrency } from "@/lib/utils";
 import type { QuestionData, SaveMode, SaveTestOutcome, StoredTest } from "@/lib/types";
 import {
@@ -80,7 +81,13 @@ export default function Home() {
   const [activeTab, setActiveTab] = useState<"new" | "library">("new");
   const [showConfirmDialog, setShowConfirmDialog] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
-  const [pendingSave, setPendingSave] = useState<{ name: string; questions: QuestionData[]; mode: SaveMode; courseId?: string } | null>(null);
+  const [pendingSave, setPendingSave] = useState<{
+    name: string;
+    questions: QuestionData[];
+    mode: SaveMode;
+    courseId?: string;
+    figures: DocumentFigure[];
+  } | null>(null);
   const cancelRef = useRef(false);
 
   const heroImage = PlaceHolderImages.find((img) => img.id === "hero-illustration");
@@ -104,7 +111,28 @@ export default function Home() {
     }
   };
 
-  const persist = async (name: string, questions: QuestionData[], mode: SaveMode, courseId?: string) => {
+  /** Upload each used figure as its question's image; a question whose figure fails is removed. */
+  const attachFigures = async (testId: string, withFigures: QuestionData[], figures: DocumentFigure[]) => {
+    let failed = 0;
+    for (const q of withFigures) {
+      const figure = figures.find((f) => f.id === q.figure!.id);
+      const upload = figure
+        ? await callAction((token) => uploadQuestionImage(token, testId, { base64: figure.base64, width: figure.width, height: figure.height }))
+        : null;
+      const { figure: used, ...rest } = q;
+      const saved =
+        upload?.success && upload.data
+          ? await callAction((token) => updateQuestion(token, testId, { ...rest, image: { ...upload.data!, alt: used?.alt ?? "" } }))
+          : null;
+      if (!saved?.success) {
+        failed++;
+        await callAction((token) => deleteQuestion(token, testId, q.id));
+      }
+    }
+    return { failed };
+  };
+
+  const persist = async (name: string, questions: QuestionData[], mode: SaveMode, courseId?: string, figures: DocumentFigure[] = []) => {
     const result = await callAction((token) => saveTest(token, name, questions, mode, courseId));
     if (!result.success || !result.data) {
       toast({
@@ -116,6 +144,17 @@ export default function Home() {
     }
     const outcome = result.data;
     toast({ title: "Test saved", description: describeSave(outcome) });
+
+    // Questions about a document figure get that figure as their image (it needs the saved test).
+    const withFigures = questions.filter((q) => q.figure);
+    if (withFigures.length && figures.length) {
+      const attached = await attachFigures(outcome.id, withFigures, figures);
+      if (attached.failed) {
+        toast({ title: "Some figures couldn't be attached", description: `${attached.failed} question(s) that needed one were removed.`, variant: "destructive" });
+      }
+      await reloadTest(outcome.id);
+      return;
+    }
 
     if (mode === "append") {
       // Show the merged test so the review matches what's stored.
@@ -149,6 +188,8 @@ export default function Home() {
         : "AI models are writing your questions..."
     );
 
+    // Each figure goes to only one batch (models share chunks), so two models never both write about it.
+    const figuresByBatch = assignFigures(batches, chunks, request.figures);
     const settled = await mapWithConcurrency(batches, GENERATION_CONCURRENCY, async (batch) => {
       if (cancelRef.current) throw new StopGeneration();
       const result = await callAction((token) =>
@@ -160,6 +201,7 @@ export default function Home() {
           questionTypes: request.questionTypes,
           instructions: request.recommendations,
           courseId,
+          figures: (figuresByBatch.get(batch) ?? []).map((x) => ({ id: x.id, base64: x.base64 })),
         })
       );
       requested += batch.count;
@@ -181,7 +223,8 @@ export default function Home() {
       if (outcome.status === "fulfilled") raw.push(...outcome.value);
       else if (!(outcome.reason instanceof StopGeneration)) errors.add(String((outcome.reason as Error)?.message ?? outcome.reason));
     }
-    const questions = dedupeQuestions(raw).slice(0, questionCount);
+    // At most one question per figure and about a third of the test (others needing a figure are dropped).
+    const questions = limitFigureQuestions(dedupeQuestions(raw), questionCount).slice(0, questionCount);
 
     if (cancelRef.current && errors.size === 0) {
       toast({ title: "Generation cancelled", description: questions.length ? `Kept ${questions.length} questions.` : undefined });
@@ -212,10 +255,10 @@ export default function Home() {
     showReview(questions, name, null);
 
     if (saveMode === "append" || saveMode === "recreate") {
-      setPendingSave({ name, questions, mode: saveMode, courseId });
+      setPendingSave({ name, questions, mode: saveMode, courseId, figures: request.figures });
       setShowConfirmDialog(true);
     } else {
-      await persist(name, questions, saveMode, courseId);
+      await persist(name, questions, saveMode, courseId, request.figures);
     }
   };
 
@@ -226,7 +269,7 @@ export default function Home() {
   const confirmSave = async () => {
     if (!pendingSave) return;
     setIsSaving(true);
-    await persist(pendingSave.name, pendingSave.questions, pendingSave.mode, pendingSave.courseId);
+    await persist(pendingSave.name, pendingSave.questions, pendingSave.mode, pendingSave.courseId, pendingSave.figures);
     setIsSaving(false);
     setShowConfirmDialog(false);
     setPendingSave(null);
