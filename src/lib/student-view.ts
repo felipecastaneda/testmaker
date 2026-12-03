@@ -1,4 +1,4 @@
-import { orderOptions, pointsOf } from "./question-utils";
+import { isOpen, OPEN_MAX_LENGTH, orderOptions, pointsOf } from "./question-utils";
 import type { QuestionData, QuestionType } from "./types";
 
 /**
@@ -13,6 +13,8 @@ export interface StudentQuestion {
   options: string[];
   points: number;
   imageUrl?: string;
+  /** Written-answer questions (no options): the most characters accepted. */
+  maxLength?: number;
 }
 
 export function toStudentQuestion(q: QuestionData, seed: string): StudentQuestion {
@@ -24,5 +26,6 @@ export function toStudentQuestion(q: QuestionData, seed: string): StudentQuestio
     points: pointsOf(q),
   };
   if (q.imageUrl) view.imageUrl = q.imageUrl;
+  if (isOpen(q)) view.maxLength = q.type === "essay" ? OPEN_MAX_LENGTH.essay : OPEN_MAX_LENGTH.short_answer;
   return view;
 }

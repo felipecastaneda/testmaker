@@ -9,6 +9,7 @@ import * as repo from '@/server/assignments-repo';
 import * as gradebook from '@/server/gradebook-repo';
 import * as paper from '@/server/paper-repo';
 import type { GradebookView } from '@/lib/gradebook';
+import type { AttemptGrade } from '@/lib/grading';
 
 const Id = z.string().min(1).max(200).regex(/^[^/]+$/);
 const Time = z.string().datetime({ offset: true, message: 'Invalid date.' }).nullable();
@@ -146,4 +147,32 @@ export async function setClassList(idToken: string, id: string, entries: ClassLi
   return withUser(idToken, (user) =>
     paper.setClassList(user, parse(Id, id), parse(z.array(z.object({ id: z.string().max(40), name: z.string().max(200) })).max(MAX_CLASS_LIST), entries))
   );
+}
+
+// Grading written answers -----------------------------------------------------
+
+/** Points per rubric line and a comment for one written answer. Returns the attempt's new grade. */
+export async function gradeOpenAnswer(
+  idToken: string,
+  id: string,
+  attemptId: string,
+  questionId: string,
+  criteria: Record<string, number>,
+  comment: string
+): Promise<ActionResult<AttemptGrade | null>> {
+  return withUser(idToken, (user) =>
+    gradebook.gradeOpenAnswer(
+      user,
+      parse(Id, id),
+      parse(Id, attemptId),
+      parse(Id, questionId),
+      parse(z.record(z.string().max(100), z.number()).refine((r) => Object.keys(r).length <= 20, 'Too many rubric lines.'), criteria),
+      parse(z.string().max(2_000), comment)
+    )
+  );
+}
+
+/** Give 0 to every blank answer to one written question. Returns how many. */
+export async function zeroBlankAnswers(idToken: string, id: string, questionId: string): Promise<ActionResult<number>> {
+  return withUser(idToken, (user) => gradebook.zeroBlankAnswers(user, parse(Id, id), parse(Id, questionId)));
 }

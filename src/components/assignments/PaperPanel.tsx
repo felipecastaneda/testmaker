@@ -258,7 +258,11 @@ function TypeAnswersSection({ assignment: a, exam, variants, onSaved }: { assign
             autoComplete="off"
             spellCheck={false}
             className="font-mono uppercase tracking-widest"
-            placeholder={variant.questions.map((q) => (q.options.length === 2 ? "A" : "C")).join("").slice(0, 20)}
+            placeholder={variant.questions
+              .filter((q) => q.options.length > 0)
+              .map((q) => (q.options.length === 2 ? "A" : "C"))
+              .join("")
+              .slice(0, 20)}
             onChange={(e) => setAnswers(e.target.value)}
           />
           <p className="text-xs text-muted-foreground" data-testid="typed-preview">

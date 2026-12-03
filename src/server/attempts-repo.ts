@@ -6,7 +6,7 @@ import { UserFacingError } from "./errors";
 import { attemptIsOver, availabilityOf, DEFAULT_MAX_STUDENTS, isValidJoinCode, normalizeJoinCode } from "@/lib/assignments";
 import type { JoinResult, PublicAssignmentInfo, StudentExamView } from "@/lib/exam-types";
 import { attemptDeadline, cleanName, gradeAttempt, studentKeyOf, studentResult, type AttemptGrade } from "@/lib/grading";
-import { orderOptions } from "@/lib/question-utils";
+import { isOpen, OPEN_MAX_LENGTH, orderOptions } from "@/lib/question-utils";
 import { applyTry, EMPTY_PRACTICE, feedbackFor, isRight, modeOf, type PracticeFeedback, type PracticeState } from "@/lib/practice";
 import { domainHint, emailAllowed, identityOf } from "@/lib/student-identity";
 import { toStudentQuestion } from "@/lib/student-view";
@@ -119,7 +119,7 @@ async function finish(ctx: AttemptContext, by: "student" | "deadline" | "teacher
   await db.runTransaction(async (tx) => {
     const fresh = await tx.get(ctx.attemptRef);
     if (fresh.get("submittedAt")) return;
-    const grade = gradeAttempt(questions, fresh.get("answers") ?? {});
+    const grade = gradeAttempt(questions, fresh.get("answers") ?? {}, fresh.get("manual") ?? {});
     // Only the student's own document: a class submitting together never contends.
     tx.update(ctx.attemptRef, { submittedAt: new Date().toISOString(), submittedBy: by, grade, updatedAt: new Date().toISOString() });
   });
@@ -184,7 +184,7 @@ async function buildView(ctx: AttemptContext): Promise<StudentExamView> {
   if (ctx.attempt.submittedAt) {
     view.submittedAt = ctx.attempt.submittedAt;
     view.submittedBy = ctx.attempt.submittedBy;
-    const grade = (ctx.attempt.grade as AttemptGrade | undefined) ?? gradeAttempt(ordered, answers);
+    const grade = (ctx.attempt.grade as AttemptGrade | undefined) ?? gradeAttempt(ordered, answers, ctx.attempt.manual ?? {});
     view.result = studentResult(
       {
         resultsRelease: ctx.assignment.resultsRelease,
@@ -343,7 +343,14 @@ export async function saveAnswer(token: string, questionId: string, option: stri
   if (!(ctx.attempt.order as string[]).includes(questionId)) throw new UserFacingError("That question isn't part of this exam.");
   if (option !== null) {
     const q = (await ctx.assignmentRef.collection(QUESTIONS).doc(questionId).get()).data() as StoredQuestion | undefined;
-    if (!q || !orderOptions(q, ctx.attemptRef.id).includes(option)) throw new UserFacingError("That answer isn't one of the options.");
+    if (!q) throw new UserFacingError("That question isn't part of this exam.");
+    if (isOpen(q)) {
+      checkWrittenAnswer(q, option);
+      // An emptied text box clears the answer.
+      if (!option.trim()) option = null;
+    } else if (!orderOptions(q, ctx.attemptRef.id).includes(option)) {
+      throw new UserFacingError("That answer isn't one of the options.");
+    }
   }
   await ctx.attemptRef.update(
     new FieldPath("answers", questionId),
@@ -363,9 +370,22 @@ export async function saveAnswer(token: string, questionId: string, option: stri
  */
 export async function checkAnswer(token: string, questionId: string, option: string): Promise<PracticeFeedback> {
   return updatePractice(token, questionId, (state, q, ctx) => {
+    if (isOpen(q)) {
+      // A written answer can't be checked automatically: it's saved once (the professor grades it)
+      // and the model answer is shown to compare with.
+      checkWrittenAnswer(q, option);
+      if (!option.trim()) throw new UserFacingError("Write your answer first.");
+      if (state.tries > 0) return { state, firstAnswer: null };
+      return { state: { ...state, tries: 1, revealed: true }, firstAnswer: option };
+    }
     if (!orderOptions(q, ctx.attemptRef.id).includes(option)) throw new UserFacingError("That answer isn't one of the options.");
     return { state: applyTry(state, isRight(q, option), option), firstAnswer: option };
   });
+}
+
+function checkWrittenAnswer(q: StoredQuestion, text: string) {
+  const max = q.type === "essay" ? OPEN_MAX_LENGTH.essay : OPEN_MAX_LENGTH.short_answer;
+  if (text.length > max) throw new UserFacingError(`Answers to this question are limited to ${max} characters.`);
 }
 
 /** After at least one wrong try: show the answer and end the question (only if the professor shows answers). */

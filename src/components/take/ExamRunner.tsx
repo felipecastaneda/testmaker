@@ -131,7 +131,7 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
     if (pending.current === 0) setSave({ kind: "saved" });
   };
 
-  const answered = view.questions.filter((q) => answers[q.id] !== undefined).length;
+  const answered = view.questions.filter((q) => answers[q.id] !== undefined && answers[q.id] !== "").length;
 
   const confirmSubmit = () => {
     const missing = view.questions.length - answered;
@@ -185,6 +185,20 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
               // eslint-disable-next-line @next/next/no-img-element
               <img src={q.imageUrl} alt={`Diagram for question ${i + 1}`} className="max-h-72 rounded-lg border" />
             )}
+            {q.maxLength ? (
+              <WrittenAnswer
+                questionNumber={i + 1}
+                maxLength={q.maxLength}
+                essay={q.type === "essay"}
+                initial={answers[q.id] ?? ""}
+                locked={practice && !!feedback[q.id]}
+                practice={practice}
+                busy={checking === q.id}
+                feedback={feedback[q.id]}
+                onSave={(text) => choose(q.id, text)}
+                onCheck={(text) => practiceAction(q.id, (t) => checkExamAnswer(t, q.id, text), text)}
+              />
+            ) : (
             <div role="radiogroup" aria-label={`Answers for question ${i + 1}`} className="grid gap-2">
               {q.options.map((option, oi) => {
                 const fb = feedback[q.id];
@@ -226,7 +240,8 @@ export function ExamRunner({ token, initial }: { token: string; initial: Student
                 );
               })}
             </div>
-            {practice && (
+            )}
+            {practice && !q.maxLength && (
               <PracticeControls
                 feedback={feedback[q.id]}
                 picked={picked[q.id]}
@@ -323,9 +338,17 @@ function Submitted({ view }: { view: StudentExamView }) {
           {view.submittedAt && <span className="block text-xs text-muted-foreground mt-1">{new Date(view.submittedAt).toLocaleString()}</span>}
         </p>
         {result?.released ? (
-          <p className="text-3xl font-black text-slate-800" data-testid="student-score">
-            {formatPoints(result.earned).replace(/ pts?$/, "")} / {formatPoints(result.possible)} · {result.percentage}%
-          </p>
+          <>
+            <p className="text-3xl font-black text-slate-800" data-testid="student-score">
+              {formatPoints(result.earned).replace(/ pts?$/, "")} / {formatPoints(result.possible)} · {result.percentage}%
+            </p>
+            {result.pending > 0 && (
+              <p className="text-sm text-amber-700" data-testid="results-grading">
+                Your professor is still grading {result.pending === 1 ? "one written answer" : `${result.pending} written answers`}: this score isn&apos;t
+                final yet.
+              </p>
+            )}
+          </>
         ) : (
           <p className="text-sm text-slate-500 flex items-center justify-center gap-1.5" data-testid="results-pending">
             <AlertCircle className="h-4 w-4" /> {result && !result.released ? result.message : "Results aren't available yet."}
@@ -341,18 +364,51 @@ function Submitted({ view }: { view: StudentExamView }) {
                 <h2 className="font-semibold text-slate-800">
                   <span className="text-slate-400 mr-1">{i + 1}.</span> {q.question}
                 </h2>
-                <span className={`text-xs font-semibold whitespace-nowrap ${q.correct ? "text-emerald-700" : "text-rose-600"}`}>
-                  {formatPoints(q.earned).replace(/ pts?$/, "")} / {formatPoints(q.points)}
+                <span
+                  className={`text-xs font-semibold whitespace-nowrap ${q.pending ? "text-amber-700" : q.correct ? "text-emerald-700" : q.open && q.earned > 0 ? "text-slate-700" : "text-rose-600"}`}
+                >
+                  {q.pending ? "Being graded" : `${formatPoints(q.earned).replace(/ pts?$/, "")} / ${formatPoints(q.points)}`}
                 </span>
               </div>
-              <p className="flex items-center gap-1.5 text-sm">
-                {q.correct ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <XCircle className="h-4 w-4 text-rose-600" />}
-                Your answer: <span className="font-medium">{q.yourAnswer ?? "Not answered"}</span>
-              </p>
-              {q.correctAnswer && !q.correct && (
-                <p className="flex items-center gap-1.5 text-sm text-emerald-800">
-                  <Check className="h-4 w-4" /> Correct answer: <span className="font-medium">{q.correctAnswer}</span>
-                </p>
+              {q.open ? (
+                <div className="space-y-2 text-sm">
+                  <p className="text-xs font-medium text-muted-foreground">Your answer</p>
+                  <p className="whitespace-pre-line rounded-lg border border-slate-100 p-3 text-slate-800">{q.yourAnswer || "Not answered"}</p>
+                  {q.criteria && (
+                    <ul className="space-y-0.5" aria-label="Rubric">
+                      {q.criteria.map((c) => (
+                        <li key={c.description} className="flex justify-between gap-3 text-slate-700">
+                          <span>{c.description}</span>
+                          <span className="text-xs whitespace-nowrap">
+                            {formatPoints(c.earned).replace(/ pts?$/, "")} / {formatPoints(c.points)}
+                          </span>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {q.comment && (
+                    <p className="rounded-lg bg-sky-50 p-3 text-slate-700" data-testid="grader-comment">
+                      <span className="font-medium">Professor&apos;s comment:</span> {q.comment}
+                    </p>
+                  )}
+                  {q.correctAnswer && (
+                    <p className="text-emerald-800">
+                      <span className="font-medium">Model answer:</span> {q.correctAnswer}
+                    </p>
+                  )}
+                </div>
+              ) : (
+                <>
+                  <p className="flex items-center gap-1.5 text-sm">
+                    {q.correct ? <CheckCircle2 className="h-4 w-4 text-emerald-600" /> : <XCircle className="h-4 w-4 text-rose-600" />}
+                    Your answer: <span className="font-medium">{q.yourAnswer ?? "Not answered"}</span>
+                  </p>
+                  {q.correctAnswer && !q.correct && (
+                    <p className="flex items-center gap-1.5 text-sm text-emerald-800">
+                      <Check className="h-4 w-4" /> Correct answer: <span className="font-medium">{q.correctAnswer}</span>
+                    </p>
+                  )}
+                </>
               )}
               {q.explanation && <p className="text-sm text-slate-600 bg-slate-50 rounded-lg p-3">{q.explanation}</p>}
             </li>
@@ -363,6 +419,95 @@ function Submitted({ view }: { view: StudentExamView }) {
         <p className="text-center text-xs text-muted-foreground">
           <X className="inline h-3 w-3" /> You can close this page. Come back to this link later on this device to see your results.
         </p>
+      )}
+    </div>
+  );
+}
+
+/**
+ * A written answer. Exam mode: autosaves a moment after the student stops typing (and when they
+ * leave the box). Practice mode: Check saves it once and shows the model answer to compare with.
+ */
+function WrittenAnswer({
+  questionNumber,
+  maxLength,
+  essay,
+  initial,
+  locked,
+  practice,
+  busy,
+  feedback,
+  onSave,
+  onCheck,
+}: {
+  questionNumber: number;
+  maxLength: number;
+  essay: boolean;
+  initial: string;
+  locked: boolean;
+  practice: boolean;
+  busy: boolean;
+  feedback: PracticeFeedback | undefined;
+  onSave: (text: string) => void;
+  onCheck: (text: string) => void;
+}) {
+  const [text, setText] = useState(initial);
+  const timer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const saved = useRef(initial);
+
+  const flush = (value: string) => {
+    if (timer.current) clearTimeout(timer.current);
+    timer.current = null;
+    if (!practice && value !== saved.current) {
+      saved.current = value;
+      onSave(value);
+    }
+  };
+
+  useEffect(() => () => {
+    if (timer.current) clearTimeout(timer.current);
+  }, []);
+
+  return (
+    <div className="space-y-2">
+      <textarea
+        aria-label={`Your answer to question ${questionNumber}`}
+        value={text}
+        maxLength={maxLength}
+        disabled={locked}
+        onChange={(e) => {
+          const value = e.target.value;
+          setText(value);
+          if (practice) return;
+          if (timer.current) clearTimeout(timer.current);
+          timer.current = setTimeout(() => flush(value), 800);
+        }}
+        onBlur={() => flush(text)}
+        placeholder={essay ? "Write your answer…" : "Answer in a sentence or two…"}
+        className={`w-full rounded-xl border border-slate-200 bg-white p-3 text-sm focus:outline-none focus:ring-1 focus:ring-primary disabled:bg-slate-50 ${essay ? "min-h-[180px]" : "min-h-[80px]"}`}
+      />
+      <div className="flex items-center justify-between gap-3">
+        {practice && !locked ? (
+          <Button size="sm" onClick={() => onCheck(text)} disabled={!text.trim() || busy}>
+            {busy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Check"}
+          </Button>
+        ) : (
+          <span />
+        )}
+        <span className="text-[11px] text-muted-foreground">
+          {text.length} / {maxLength}
+        </span>
+      </div>
+      {practice && feedback && (
+        <div className="space-y-2 rounded-lg bg-slate-50 p-3 text-sm" data-testid="practice-feedback">
+          <p className="font-semibold text-slate-700">Saved for your professor to grade.</p>
+          {feedback.correctAnswer && (
+            <p className="text-slate-700">
+              <span className="font-medium">Model answer:</span> {feedback.correctAnswer}
+            </p>
+          )}
+          {feedback.explanation && <p className="text-slate-600">{feedback.explanation}</p>}
+        </div>
       )}
     </div>
   );

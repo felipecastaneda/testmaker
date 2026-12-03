@@ -931,7 +931,7 @@ test.describe.serial("TestMaker", () => {
     await expect(page.getByTestId("version-averages")).toHaveText("By version: A 0% (1) · B 0% (1)");
   });
 
-  test("open questions: generate short answer and essay, edit the rubric, take, export", async ({ page }) => {
+  test("open questions: generate, edit the rubric, take, export, assign, answer, grade by hand", async ({ page, browser }) => {
     await signIn(page, E2E.teacher);
     await page.getByRole("button", { name: "Create New Test" }).click();
     const types = page.getByRole("group", { name: "Question types" });
@@ -986,11 +986,63 @@ test.describe.serial("TestMaker", () => {
     const gift = await readFile((await download.path())!, "utf8");
     expect(gift).toContain("{####Model answer");
 
-    // Not assignable yet.
+    // Assign it online; a student writes the answers.
     await page.keyboard.press("Escape");
     await page.getByRole("button", { name: "Assign", exact: true }).click();
-    await page.getByRole("dialog").getByRole("button", { name: "Create and open" }).click();
-    await expect(page.getByText("This test has written-answer questions", { exact: false }).first()).toBeVisible();
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Students see their results").selectOption("immediately");
+    await dialog.getByRole("button", { name: "Create and open" }).click();
+    await expect(page.getByRole("heading", { name: "Written Quiz" })).toBeVisible();
+    const code = (await page.getByTestId("join-code").textContent())!;
+
+    const student = await otherPerson(browser);
+    await student.goto(`/take/${code}`);
+    await student.getByLabel("Full name").fill("Wren");
+    await student.getByLabel("Student ID").fill("W-001");
+    await student.getByRole("button", { name: "Start exam" }).click();
+    await student.getByLabel("Your answer to question 1").fill("Cells make energy in mitochondria.");
+    await student.getByLabel("Your answer to question 2").fill("Mitochondria produce ATP for the cell.");
+    await student.getByLabel("Your answer to question 2").blur();
+    await expect(student.getByTestId("save-status")).toHaveText("All answers saved");
+    await expect(student.getByText("Wren · 2 of 2 answered")).toBeVisible();
+    student.once("dialog", (d) => d.accept());
+    await student.getByRole("button", { name: "Submit answers" }).click();
+    await expect(student.getByTestId("results-grading")).toContainText("still grading 2 written answers");
+    await expect(student.getByText("Being graded")).toHaveCount(2);
+
+    // The professor grades by question, names hidden.
+    await page.reload();
+    const row = page.getByTestId("gradebook-row").filter({ hasText: "Wren" });
+    await expect(row).toContainText("2 to grade");
+    await page.getByRole("tab", { name: "Grade written answers (2)" }).click();
+    const grading = page.getByTestId("grade-answers");
+    const card = grading.getByTestId("answer-card");
+    await expect(card).toHaveCount(1);
+    await expect(card).toContainText("Student 1");
+    await expect(card).not.toContainText("Wren");
+    const firstAnswer = (await card.getByTestId("student-answer").textContent())!;
+    const shortFirst = firstAnswer.includes("Cells make energy");
+    // Give full marks on every rubric line, comment, save.
+    for (const button of await card.getByRole("button", { name: /^Full points for/ }).all()) await button.click();
+    await card.getByLabel("Comment for the student").fill("Good.");
+    await card.getByRole("button", { name: /^Save/ }).click();
+    await expect(grading.getByTestId("grade-done")).toBeVisible();
+    // The other question: half credit on one line only.
+    const otherIndex = (await grading.getByLabel("Question").locator("option").count()) === 2 ? 1 : 0;
+    await grading.getByLabel("Question").selectOption({ index: otherIndex });
+    await card.getByLabel(/^Points for/).first().fill("1");
+    await card.getByRole("button", { name: /^Save/ }).click();
+    await expect(grading.getByTestId("grade-done")).toBeVisible();
+
+    // The student now sees a final score, rubric points and the comment.
+    await student.reload();
+    await expect(student.getByTestId("results-grading")).toHaveCount(0);
+    await expect(student.getByTestId("grader-comment")).toContainText("Good.");
+    const firstPoints = shortFirst ? 2 : 5;
+    await expect(student.getByTestId("student-score")).toContainText(`${firstPoints + 1} / 7`);
+    await page.getByRole("tab", { name: "Students" }).click();
+    await expect(row).not.toContainText("to grade");
+    await student.context().close();
   });
 
   test("courses: create, save into, move, archive and delete", async ({ page }) => {

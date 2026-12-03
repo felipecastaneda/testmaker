@@ -6,6 +6,7 @@ import { extendAttempt, getGradebook, getPaperScan, regradeQuestion, resetAttemp
 import type { PaperScanView } from "@/server/paper-repo";
 import { ScanSheetView } from "./ScanSheetView";
 import { ItemAnalysis } from "./ItemAnalysis";
+import { GradeAnswers } from "./GradeAnswers";
 import { useAuth } from "@/components/auth/AuthProvider";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -42,7 +43,7 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
   const [busy, setBusy] = useState(false);
   const [regrading, setRegrading] = useState<GradebookQuestion | null>(null);
   const [viewing, setViewing] = useState<GradebookAttempt | null>(null);
-  const [tab, setTab] = useState<"students" | "questions">("students");
+  const [tab, setTab] = useState<"students" | "questions" | "grade">("students");
 
   const load = useCallback(async () => {
     const result = await callAction((t) => getGradebook(t, assignmentId));
@@ -78,6 +79,8 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
   const average = averagePercent(attempts);
   const submitted = attempts.filter((x) => x.status === "submitted").length;
   const isPaper = a.delivery === "paper";
+  const hasOpen = questions.some((q) => q.open);
+  const toGrade = attempts.reduce((s, x) => s + (x.status === "submitted" ? (x.grade?.pending ?? 0) : 0), 0);
   const rows = [...attempts].sort((x, y) => x.studentName.localeCompare(y.studentName) || x.studentId.localeCompare(y.studentId));
   const canRelease = a.canEdit && !isPaper && a.resultsRelease !== "immediately";
 
@@ -151,7 +154,7 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
 
       {attempts.length > 0 && (
         <div className="flex gap-1 rounded-lg bg-slate-100 p-1 w-fit" role="tablist" aria-label="Gradebook view">
-          {(["students", "questions"] as const).map((v) => (
+          {(hasOpen ? (["students", "questions", "grade"] as const) : (["students", "questions"] as const)).map((v) => (
             <button
               key={v}
               type="button"
@@ -160,7 +163,7 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
               onClick={() => setTab(v)}
               className={`px-3 py-1 rounded-md text-xs font-semibold ${tab === v ? "bg-white shadow text-slate-800" : "text-slate-500 hover:text-slate-800"}`}
             >
-              {v === "students" ? "Students" : "Questions"}
+              {v === "students" ? "Students" : v === "questions" ? "Questions" : `Grade written answers${toGrade ? ` (${toGrade})` : ""}`}
             </button>
           ))}
         </div>
@@ -247,6 +250,7 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
                     )}
                     <td className="px-3 py-2 text-right whitespace-nowrap" data-testid="row-score">
                       {g ? `${formatPoints(g.earned).replace(/ pts?$/, "")} / ${formatPoints(g.possible)} (${percentage(g.earned, g.possible)}%)` : "–"}
+                      {g?.pending ? <span className="block text-[11px] text-amber-700">{g.pending} to grade</span> : null}
                     </td>
                     {!isPaper && (
                       <>
@@ -268,7 +272,11 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
                           title={`${answer ?? "Not answered"}${attempt.tries[q.id] > 1 ? ` (${attempt.tries[q.id]} tries)` : ""}`}
                           data-tries={attempt.tries[q.id] ?? undefined}
                         >
-                          {!g ? (
+                          {g && cell?.status === "pending" ? (
+                            <Clock className="inline h-3.5 w-3.5 text-amber-600" aria-label="to grade" />
+                          ) : g && cell?.status === "graded" && !cell.correct ? (
+                            <span className="text-[11px] font-semibold text-slate-700">{formatPoints(cell.points).replace(/ pts?$/, "")}</span>
+                          ) : !g ? (
                             answer !== undefined ? <span className="text-slate-400">•</span> : <Minus className="inline h-3 w-3 text-slate-300" />
                           ) : cell?.correct ? (
                             <Check className="inline h-4 w-4 text-emerald-600" aria-label="correct" />
@@ -298,8 +306,10 @@ export function Gradebook({ assignmentId, onAssignment }: GradebookProps) {
             </tbody>
           </table>
         </div>
-      ) : (
+      ) : tab === "questions" ? (
         <ItemAnalysis questions={questions} attempts={attempts} canEdit={a.canEdit} onRegrade={setRegrading} />
+      ) : (
+        <GradeAnswers assignmentId={assignmentId} view={view} canEdit={a.canEdit} onChanged={load} onViewScan={setViewing} />
       )}
 
       {viewing && <ScanDialog assignmentId={assignmentId} attempt={viewing} onClose={() => setViewing(null)} />}

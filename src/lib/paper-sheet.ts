@@ -184,6 +184,8 @@ export function answerSheetSvg(
     const label = L.questionLabels[q];
     parts.push(`<text x="${f(label.cx)}" y="${f(label.cy + 1)}" font-size="2.8" font-weight="700" text-anchor="end">${q + 1}</text>`);
     options.forEach((c, o) => parts.push(bubble(c, optionLetter(o))));
+    // Written-answer questions have no bubbles: they're answered in the booklet.
+    if (options.length === 0) parts.push(`<text x="${f(label.cx + 3.5)}" y="${f(label.cy + 1)}" font-size="2.6" fill="#475569">✎ write in booklet</text>`);
   });
 
   parts.push(`<text x="${f(20 + CODE_BITS * 4 + 3)}" y="${SHEET.height - 2}" font-size="2" fill="#94a3b8">Don't write in the corners or on this strip.</text>`);

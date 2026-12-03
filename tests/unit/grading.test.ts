@@ -79,3 +79,60 @@ describe("student identity", () => {
     expect(studentKeyOf("a00123-45")).toBe(studentKeyOf("A00 123-45"));
   });
 });
+
+describe("written answers", () => {
+  const essay = {
+    id: "e1",
+    type: "essay" as const,
+    question: "Explain.",
+    correctAnswer: "Model.",
+    distractors: [],
+    points: 3,
+    rubric: [
+      { id: "r1", description: "Idea", points: 2 },
+      { id: "r2", description: "Detail", points: 1 },
+    ],
+  };
+  const mc = { id: "m1", question: "Q", correctAnswer: "A", distractors: ["B"], points: 1 };
+
+  it("leaves written answers pending until the professor grades them", async () => {
+    const { gradeAttempt } = await import("@/lib/grading");
+    const g = gradeAttempt([essay, mc], { e1: "My essay", m1: "A" });
+    expect(g).toMatchObject({ earned: 1, possible: 4, pending: 1 });
+    expect(g.perQuestion.e1).toEqual({ correct: false, points: 0, status: "pending" });
+  });
+
+  it("uses the professor's rubric points and comment, capped at the question's points", async () => {
+    const { gradeAttempt } = await import("@/lib/grading");
+    const g = gradeAttempt([essay, mc], { e1: "My essay", m1: "B" }, { e1: { criteria: { r1: 2, r2: 0 }, points: 2, comment: "Add a detail." } });
+    expect(g.pending).toBeUndefined();
+    expect(g.earned).toBe(2);
+    expect(g.perQuestion.e1).toMatchObject({ status: "graded", points: 2, correct: false, comment: "Add a detail.", criteria: { r1: 2, r2: 0 } });
+    expect(gradeAttempt([essay], {}, { e1: { criteria: {}, points: 99 } }).perQuestion.e1).toMatchObject({ points: 3, correct: true });
+  });
+
+  it("full credit from a regrade covers written answers too", async () => {
+    const { gradeAttempt } = await import("@/lib/grading");
+    expect(gradeAttempt([{ ...essay, accepted: ["*"] }], {}).perQuestion.e1).toMatchObject({ status: "graded", points: 3 });
+  });
+
+  it("shows students their answer, pending status, rubric points and comment", async () => {
+    const { gradeAttempt, studentResult } = await import("@/lib/grading");
+    const rules = { resultsRelease: "immediately" as const, resultsReleased: false, showCorrectAnswers: true };
+    const pending = studentResult(rules, "open", [essay], { e1: "Mine" }, gradeAttempt([essay], { e1: "Mine" }));
+    if (!pending.released) throw new Error("expected released");
+    expect(pending.pending).toBe(1);
+    expect(pending.questions[0]).toMatchObject({ open: true, pending: true, yourAnswer: "Mine", correctAnswer: "Model." });
+    const graded = studentResult(rules, "open", [essay], { e1: "Mine" }, gradeAttempt([essay], { e1: "Mine" }, { e1: { criteria: { r1: 1 }, points: 1, comment: "OK" } }));
+    if (!graded.released) throw new Error("expected released");
+    expect(graded.pending).toBe(0);
+    expect(graded.questions[0]).toMatchObject({
+      earned: 1,
+      comment: "OK",
+      criteria: [
+        { description: "Idea", points: 2, earned: 1 },
+        { description: "Detail", points: 1, earned: 0 },
+      ],
+    });
+  });
+});

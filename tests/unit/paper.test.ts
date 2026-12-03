@@ -222,3 +222,35 @@ describe("class lists", () => {
     expect(parseClassList("123456, Ana\nAB12, Bo", { idLength: 6, idCharset: "digits" }).entries).toEqual([{ id: "123456", name: "Ana" }]);
   });
 });
+
+describe("paper exams with written questions", () => {
+  const withEssay = [q(1), q(2, { type: "essay", correctAnswer: "Model", distractors: [], rubric: [{ id: "r", description: "Idea", points: 2 }] }), q(3)];
+
+  it("has no bubbles for written questions and skips them when typing", () => {
+    const [A] = paperVariants(withEssay, 1, "s");
+    expect(A.questions[1].options).toEqual([]);
+    expect(paperProblem(withEssay, "letters_digits")).toBeNull();
+    expect(parseTypedAnswers("AB", A)).toEqual({ letters: [0, null, 1] });
+    expect(parseTypedAnswers("ABC", A)).toEqual({ error: expect.stringMatching(/2 multiple-choice questions/) });
+    expect(lettersToText([0, null, 1], A)).toBe("AB");
+    expect(lettersToText([0, null, 1])).toBe("A-B");
+  });
+
+  it("draws the written question on the sheet without bubbles", () => {
+    const L = sheetLayout({ idLength: 4, idCharset: "digits" }, [4, 0, 4]);
+    expect(L.answerBubbles[1]).toEqual([]);
+    const html = paperPrintHtml({
+      assignmentId: "a",
+      title: "T",
+      subtitle: "",
+      paper: { versions: 1, idLength: 4, idCharset: "digits" },
+      variants: paperVariants(withEssay, 1, "s"),
+      booklets: true,
+      sheetsPerVersion: 1,
+      keys: true,
+    });
+    expect(html).toContain("write in booklet");
+    expect(html).toContain("Write your answer here");
+    expect(html).toContain("Essay, graded by hand");
+  });
+});
